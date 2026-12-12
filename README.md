@@ -1,6 +1,6 @@
 # Snow Buddy Alps (web) — limited release
 
-Snow depth, new snow, snowpack and 7-day snow forecasts for Swiss (SLF) and Austrian (GeoSphere) snow stations, with today's avalanche danger across the Alps, by Buddy Climber.
+Snow depth, new snow, snowpack and 7-day snow forecasts for Swiss (SLF), Austrian (GeoSphere) and French (Météo-France) snow stations, with today’s avalanche danger across the Alps and Pyrenees, by Buddy Climber.
 This is a test version shared with a small group. Please don't post the link publicly.
 
 ## For testers
@@ -15,7 +15,7 @@ Your favorites and settings are kept in your own browser on that device.
 
 ## Data
 
-WSL Institute for Snow and Avalanche Research SLF (IMIS stations and observer study plots), GeoSphere Austria (CC BY 4.0), Open-Meteo weather models (CC BY 4.0), EAWS avalanche warning services via avalanche.report, OpenTopoMap, swisstopo and Esri base maps.
+WSL Institute for Snow and Avalanche Research SLF (IMIS stations and observer study plots), GeoSphere Austria (CC BY 4.0), Météo-France (Licence Ouverte 2.0), Open-Meteo weather models (CC BY 4.0), EAWS avalanche warning services via avalanche.report, OpenTopoMap, swisstopo and Esri base maps.
 Always read the full avalanche bulletin before going into the backcountry.
 
 ## How it works (for the maintainer)

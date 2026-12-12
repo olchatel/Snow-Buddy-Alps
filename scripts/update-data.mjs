@@ -7,11 +7,15 @@
                        + each station's median snow depth for today's date
      season-CH.json    this season's daily snow depth / new snow per Swiss station, with the median curve
      season-AT.json    the same for Austria (via the matching GeoSphere climate station)
+     season-FR.json    the same for the French Alps and Pyrenees (Météo-France daily climate files, 1–2 days behind)
      avy-regions.json  simplified EAWS avalanche micro-regions for the Alps, with English names
    The cache folder (kept between runs by actions/cache) holds the medians, which take a while to build,
    and the season so far, so a failed source never empties the site. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import readline from 'node:readline';
+import { Readable } from 'node:stream';
 
 const OUT = process.argv[2] || '_site/data', CACHE = process.argv[3] || 'cache';
 const H = 3600e3, D = 864e5, NOW = Date.now();
@@ -19,7 +23,10 @@ const SLF_API = 'https://measurement-api.slf.ch/public/api/';
 const SLF_ARCH = 'https://measurement-data.slf.ch/';
 const GS = 'https://dataset.api.hub.geosphere.at/v1/station/';
 const EAWS = 'https://regions.avalanches.org/';
-const AVY_SETS = ['AT-02','AT-03','AT-04','AT-05','AT-06','AT-07','AT-08','CH','DE-BY','FR','IT-21','IT-23','IT-25','IT-32-BZ','IT-32-TN','IT-34','IT-36','IT-57','SI'];
+const AVY_SETS = ['AT-02','AT-03','AT-04','AT-05','AT-06','AT-07','AT-08','CH','DE-BY','FR','IT-21','IT-23','IT-25','IT-32-BZ','IT-32-TN','IT-34','IT-36','IT-57','SI','AD','ES-AR','ES-CT','ES-CT-L'];
+const MF_DATASET = 'https://www.data.gouv.fr/api/1/datasets/donnees-climatologiques-de-base-quotidiennes/';
+const FR_DEPTS = { '74': 'Haute-Savoie', '73': 'Savoie', '38': 'Isère', '05': 'Hautes-Alpes', '04': 'Alpes-de-Haute-Provence', '06': 'Alpes-Maritimes', '26': 'Drôme',
+  '64': 'Pyrénées-Atlantiques', '65': 'Hautes-Pyrénées', '31': 'Haute-Garonne', '09': 'Ariège', '66': 'Pyrénées-Orientales', '11': 'Aude' };
 const HEADERS = { 'User-Agent': 'SnowBuddyAlps/0.1 (Buddy Climber; scheduled GitHub Action, a few requests every 2 hours)' };
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
@@ -249,6 +256,89 @@ async function austria() {
 }
 function titleCase(n) { return String(n || '').toLowerCase().replace(/(^|[\s\-/(.])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()).replace(/\b(Am|Im|An|Bei|Ob|Der|Die|Dem|Den)\b/g, w => w.toLowerCase()).replace(/^./, c => c.toUpperCase()); }
 
+/* ================================================================== France (Météo-France daily climate data, Licence Ouverte 2.0)
+   One file per département on data.gouv.fr: the last two years (updated daily, 1–2 days behind) and 1950 to two years ago.
+   Snow depth NEIGETOT06 (morning) or NEIGETOTX, new snow HNEIGEF, both in cm. Includes the Nivôse high-mountain
+   stations and the ski-area snow sites (names ending -S-). */
+async function mfFiles() {
+  const j = await get(MF_DATASET), out = {};
+  for (const r of j.resources || []) {
+    const m = /QUOT_departement_(\w+)_periode_(.+)_autres-parametres/.exec(r.title || ''); if (!m || !FR_DEPTS[m[1]]) continue;
+    const o = out[m[1]] || (out[m[1]] = {}), p = m[2];
+    if (p.startsWith('1950')) o.previous = r.url;
+    else if (/^\d{4}-\d{4}$/.test(p) && (!o.latestP || p > o.latestP)) { o.latestP = p; o.latest = r.url; }
+  }
+  return out;
+}
+async function eachMfRow(url, fn) {             /* streams a .csv.gz (some are 100+ MB unpacked) */
+  for (let i = 1; ; i++) {
+    const ac = new AbortController(), to = setTimeout(() => ac.abort(), 900e3);
+    try {
+      const r = await fetch(url, { headers: HEADERS, signal: ac.signal });
+      if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + url);
+      const rl = readline.createInterface({ input: Readable.fromWeb(r.body).pipe(zlib.createGunzip()), crlfDelay: Infinity });
+      let ix = null;
+      for await (const line of rl) {
+        if (!ix) { ix = Object.fromEntries(line.trim().split(';').map((k, i) => [k, i])); continue; }
+        if (line) fn(line.split(';'), ix);
+      }
+      return;
+    } catch (e) { if (i >= 2) throw e; await new Promise(r => setTimeout(r, 5000)); }
+    finally { clearTimeout(to); }
+  }
+}
+const mfDate = s => s && s.length === 8 ? Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8)) : null;
+const mfDepth = (c, ix) => okDepth(num(c[ix.NEIGETOT06]) ?? num(c[ix.NEIGETOTX]));
+function mfName(raw) {
+  let n = String(raw || '').trim(); const ski = /-S-$/.test(n); n = n.replace(/\s*-S-$/, '');
+  const niv = /-NIVOSE$/i.test(n); n = n.replace(/\s*-NIVOSE$/i, '');
+  if (n === n.toUpperCase()) n = titleCase(n);
+  n = n.replace(/\b([dDlL]) (?=[AEIOUYÉÈaeiouy])/gi, "$1'").replace(/\b([dDlL])'(\p{L})/gu, (m, x, y) => x.toLowerCase() + "'" + y.toUpperCase()).replace(/_(\w+)$/, ' ($1)');
+  return n + (niv ? ' Nivôse' : '') + (ski ? ' (ski area)' : '');
+}
+async function france() {
+  log('FR: Météo-France daily climate files');
+  const files = await mfFiles();
+  if (Object.keys(files).length < 8) throw new Error('Météo-France file list incomplete');
+  const meta = {}, season = { hy: HY, st: {} };
+  const fails = await pool(Object.entries(files).filter(([, f]) => f.latest), 4, async ([dep, f]) => {
+    await eachMfRow(f.latest, (c, ix) => {
+      const ms = mfDate(c[ix.AAAAMMJJ]); if (ms == null) return;
+      const hs = mfDepth(c, ix), hn = okNew(num(c[ix.HNEIGEF])); if (hs == null && hn == null) return;
+      const id = 'FR:' + c[ix.NUM_POSTE];
+      const m = meta[id] || (meta[id] = { id, n: mfName(c[ix.NOM_USUEL]), c: 'FR', r: dep, net: 'MF', e: r0(num(c[ix.ALTI])), lat: r1n(num(c[ix.LAT])), lon: r1n(num(c[ix.LON])), hn: null, last: 0, anyHn: false });
+      if (hs != null && ms > m.last) m.last = ms; if (hn != null && hyearOf(ms) === HY) m.anyHn = true;
+      if (hyearOf(ms) !== HY) return;
+      const d = Math.round((ms - seasonStart(HY)) / D); if (d < 0 || d > TODAY) return;
+      const z = season.st[id] || (season.st[id] = emptySeason()); if (hs != null) z.hs[d] = hs; if (hn != null) z.hn[d] = hn;
+    });
+  });
+  if (fails > 3) throw new Error('Météo-France files failed (' + fails + ')');
+  const st = Object.values(meta).filter(s => s.last >= NOW - 21 * D && s.lat != null && s.lon != null);   /* stations reporting snow depth this month */
+  for (const s of st) { if (s.anyHn) s.hn = 'measured'; delete s.anyHn; delete s.last; }
+
+  let arch = await readJSON(path.join(CACHE, 'archive-FR.json'));
+  if (!arch || arch.hy !== HY || NOW - arch.built > 7 * D || st.some(s => !(s.id in arch.done))) {
+    log('FR: rebuilding medians from the Météo-France archive (' + st.length + ' stations)');
+    const want = new Set(st.map(s => s.id)), by = {};
+    arch = { hy: HY, built: NOW, normals: {}, done: {} }; for (const s of st) arch.done[s.id] = 1;
+    const urls = Object.values(files).flatMap(f => [f.previous, f.latest]).filter(Boolean);
+    const f2 = await pool(urls, 3, u => eachMfRow(u, (c, ix) => {
+      const id = 'FR:' + c[ix.NUM_POSTE]; if (!want.has(id)) return;
+      const ms = mfDate(c[ix.AAAAMMJJ]); if (ms == null) return;
+      const hy = hyearOf(ms); if (hy >= HY) return;
+      const d = Math.round((ms - seasonStart(hy)) / D); if (d >= SEASON_LEN) return;
+      const hs = mfDepth(c, ix); if (hs == null) return;
+      const m = by[id] || (by[id] = new Map()); if (!m.has(hy)) m.set(hy, new Array(SEASON_LEN).fill(null)); m.get(hy)[d] = hs;
+    }));
+    for (const id in by) { const n = normalsFrom(by[id]); if (n) arch.normals[id] = n; }
+    if (f2) arch.built = NOW - 6 * D;
+    await writeJSON(path.join(CACHE, 'archive-FR.json'), arch);
+  }
+  const d = {}; for (const s of st) if (season.st[s.id]) d[s.id] = lastDays(season.st[s.id], 8);
+  return finish('FR', st, {}, d, season, arch.normals);
+}
+
 /* common output for one country: station list, readings, today's medians, season file */
 async function finish(c, st, h, d, season, normals) {
   const med = {}, seasonOut = { built: NOW, start: dateOf(seasonStart(HY)), st: {} };
@@ -290,7 +380,7 @@ function simplifyGeom(g, tol) {
 async function avyRegions() {
   const f = path.join(CACHE, 'avy-regions.json');
   let a = await readJSON(f);
-  if (!a || NOW - a.built > 30 * D) {
+  if (!a || NOW - a.built > 30 * D || a.sets !== AVY_SETS.join()) {
     log('EAWS: rebuilding avalanche regions');
     const today = dateOf(NOW), feats = [];
     const names = await get(EAWS + 'micro-regions_names/en.json').catch(() => ({}));
@@ -302,7 +392,7 @@ async function avyRegions() {
     });
     if (feats.length < 300) throw new Error('only ' + feats.length + ' avalanche regions');
     const nm = {}; for (const x of feats) { const id = x.properties.id; const parts = id.split('-'); for (let i = 1; i <= parts.length; i++) { const k = parts.slice(0, i).join('-'); if (names[k]) nm[k] = names[k]; } }
-    a = { built: NOW, names: nm, fc: { type: 'FeatureCollection', features: feats } };
+    a = { built: NOW, sets: AVY_SETS.join(), names: nm, fc: { type: 'FeatureCollection', features: feats } };
     await writeJSON(f, a);
   }
   await writeJSON(path.join(OUT, 'avy-regions.json'), a);
@@ -312,7 +402,7 @@ async function avyRegions() {
 /* ================================================================== main */
 await fs.mkdir(OUT, { recursive: true }); await fs.mkdir(CACHE, { recursive: true });
 const status = {}, parts = [];
-for (const [c, fn] of [['CH', switzerland], ['AT', austria]]) {
+for (const [c, fn] of [['CH', switzerland], ['AT', austria], ['FR', france]]) {
   try { parts.push(await fn()); status[c] = { ok: true, at: NOW }; }
   catch (e) {
     log(c + ' FAILED:', e.stack || e.message);
@@ -322,7 +412,7 @@ for (const [c, fn] of [['CH', switzerland], ['AT', austria]]) {
     else status[c] = { ok: false, at: null, err: String(e.message).slice(0, 200) };
   }
 }
-for (const c of ['CH', 'AT']) { const s = await readJSON(path.join(OUT, 'season-' + c + '.json')); if (s) await writeJSON(path.join(CACHE, 'season-out-' + c + '.json'), s); }
+for (const c of ['CH', 'AT', 'FR']) { const s = await readJSON(path.join(OUT, 'season-' + c + '.json')); if (s) await writeJSON(path.join(CACHE, 'season-out-' + c + '.json'), s); }
 try { await avyRegions(); } catch (e) { log('EAWS FAILED:', e.message); const a = await readJSON(path.join(CACHE, 'avy-regions.json')); if (a) await writeJSON(path.join(OUT, 'avy-regions.json'), a); }
 const live = { v: 1, built: NOW, src: status, st: [], h: {}, d: {}, med: {} };
 for (const p of parts) { live.st.push(...p.st); Object.assign(live.h, p.h); Object.assign(live.d, p.d); Object.assign(live.med, p.med); }
