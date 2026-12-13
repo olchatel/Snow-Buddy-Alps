@@ -6,10 +6,10 @@
 <title>Snow Buddy Alps</title>
 <meta name="description" content="Snow depth, new snow, snowpack and 7-day snow forecasts for Swiss, Austrian and French snow stations, with avalanche danger across the Alps and Pyrenees.">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#2C3E50">
+<meta name="theme-color" content="#1C504C">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Crect x='18' y='18' width='72' height='72' rx='14' fill='%232C3E50'/%3E%3Cg stroke='%23fff' stroke-width='5' stroke-linecap='round' fill='none'%3E%3Cpath d='M54 30v48M47 36l7 7 7-7M47 72l7-7 7 7'/%3E%3Cpath d='M54 30v48M47 36l7 7 7-7M47 72l7-7 7 7' transform='rotate(60 54 54)'/%3E%3Cpath d='M54 30v48M47 36l7 7 7-7M47 72l7-7 7 7' transform='rotate(120 54 54)'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='18 18 72 72'%3E%3Crect x='18' y='18' width='72' height='72' rx='14' fill='%231C504C'/%3E%3Cg stroke='%23fff' stroke-width='5' stroke-linecap='round' fill='none'%3E%3Cpath d='M54 30v48M47 36l7 7 7-7M47 72l7-7 7 7'/%3E%3Cpath d='M54 30v48M47 36l7 7 7-7M47 72l7-7 7 7' transform='rotate(60 54 54)'/%3E%3Cpath d='M54 30v48M47 36l7 7 7-7M47 72l7-7 7 7' transform='rotate(120 54 54)'/%3E%3C/g%3E%3C/svg%3E">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Condensed:wght@700&display=swap" rel="stylesheet">
@@ -17,12 +17,12 @@
 /* VOICE: the Snow Buddy Android app, widened for a PC: quick, factual, numbers first
    IDEA: the app's map of station bubbles, with a sortable station board beside it
    PICTURE: the full-height map with coloured, labelled station bubbles and data layers
-   COLOUR and TYPE: the app's slate header #2C3E50, snow blue #1E88E5, orange accent; Roboto
+   COLOUR and TYPE: the app's slate header #1C504C, snow blue #1E88E5, orange accent; Roboto
    LAYOUT: header with tabs and region, per-tab control strip, map left, station board right, station drawer */
 :root{color-scheme:light dark;
  --bg:light-dark(#eef3f8,#0f161e);--surf:light-dark(#ffffff,#18222d);--surf2:light-dark(#f4f7fb,#1f2b38);
  --ink:light-dark(#1b2530,#e8eef5);--mute:light-dark(#5b6876,#9fb0c2);--line:light-dark(#dbe3ec,#2b3a4a);
- --pri:light-dark(#1E88E5,#64B5F6);--pric:light-dark(#dcebfa,#1c3a5a);--slate:#2C3E50;--acc:#F57C00;--red:#E53935;--err:light-dark(#c62828,#ff8a80)}
+ --pri:light-dark(#1E88E5,#64B5F6);--pric:light-dark(#dcebfa,#1c3a5a);--slate:#1C504C;--acc:#F57C00;--red:#E53935;--err:light-dark(#c62828,#ff8a80)}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html,body{height:100%}
@@ -45,7 +45,7 @@ nav button[aria-current=page]{background:rgba(100,181,246,.22);color:#fff}
 .tr{margin-left:auto;display:flex;gap:8px;align-items:center}
 .top select,.top .ib{height:36px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;padding:0 10px}
 .top select{color-scheme:dark}
-.top select option{background:#2C3E50;color:#fff}
+.top select option{background:#1C504C;color:#fff}
 .ib{display:inline-flex;align-items:center;gap:6px}
 .ib svg{width:18px;height:18px}
 #prog{height:3px;background:var(--pric);position:relative;overflow:hidden}
@@ -205,7 +205,7 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--surf2)}
 <header class="top" id="hdr">
   <div class="brand">
     <svg viewBox="18 18 72 72" aria-hidden="true"><defs><clipPath id="lc"><rect x="18" y="18" width="72" height="72" rx="14"/></clipPath></defs>
-      <g clip-path="url(#lc)"><rect x="0" y="0" width="108" height="108" fill="#2C3E50"/><path d="M0 86 30 56 44 68 66 42 108 82V108H0Z" fill="#3E5A73"/></g>
+      <g clip-path="url(#lc)"><rect x="0" y="0" width="108" height="108" fill="#1C504C"/><path d="M0 86 30 56 44 68 66 42 108 82V108H0Z" fill="#26736A"/></g>
       <g stroke="#fff" stroke-width="4" stroke-linecap="round" fill="none"><path id="arm" d="M54 30v48M47 36l7 7 7-7M47 72l7-7 7 7"/><use href="#arm" transform="rotate(60 54 54)"/><use href="#arm" transform="rotate(120 54 54)"/></g></svg>
     Snow Buddy <span class="alps">Alps</span>
   </div>

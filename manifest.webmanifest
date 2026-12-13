@@ -1,13 +1,13 @@
 {
   "name": "Snow Buddy Alps",
-  "short_name": "Snow Alps",
+  "short_name": "Snow Buddy Alps",
   "description": "Snow depth, new snow, snowpack and 7-day snow forecasts for Swiss, Austrian and French snow stations, with avalanche danger across the Alps and Pyrenees.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#2C3E50",
-  "theme_color": "#2C3E50",
+  "background_color": "#1C504C",
+  "theme_color": "#1C504C",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
