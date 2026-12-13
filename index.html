@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Snow Buddy Alps</title>
-<meta name="description" content="Snow depth, new snow, snowpack and 7-day snow forecasts for Swiss, Austrian and French snow stations, with avalanche danger across the Alps and Pyrenees.">
+<meta name="description" content="Snow depth, new snow, snowpack and 7-day snow forecasts for Swiss, Austrian, French and Catalan snow stations, with avalanche danger across the Alps and Pyrenees.">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#1C504C">
 <link rel="manifest" href="manifest.webmanifest">
@@ -285,6 +285,8 @@ const REGIONS=[
   ['FR-AN','· Northern French Alps (Haute-Savoie, Savoie, Isère)',s=>s.c==='FR'&&['74','73','38'].includes(s.r)],
   ['FR-AS','· Southern French Alps (Hautes-Alpes, Alpes-de-Haute-Provence, Alpes-Maritimes, Drôme)',s=>s.c==='FR'&&['05','04','06','26'].includes(s.r)],
   ['FR-PY','· French Pyrenees',s=>s.c==='FR'&&['64','65','31','09','66','11'].includes(s.r)],
+  ['ES','Spain: Catalan Pyrenees + Val d’Aran',s=>s.c==='ES'],
+  ['PYR','Pyrenees (France + Spain)',s=>s.c==='ES'||(s.c==='FR'&&['64','65','31','09','66','11'].includes(s.r))],
 ];
 const RNAME=Object.fromEntries(REGIONS.map(r=>[r[0],r[1].replace(/^· /,'')]));
 const RFILT=Object.fromEntries(REGIONS.map(r=>[r[0],r[2]]));
@@ -355,7 +357,7 @@ function setBusy(d){busy+=d;$('prog').classList.toggle('busy',busy>0)}
    app's internal inches, °F and mph, so the Snow Buddy maths and colours work unchanged. */
 let stations=[],allStations=[],byId={},series={},med={},loadedRegion=null,updatedAt=null,loading=false,live=null,liveAt=0;
 const isCA=()=>false;
-const NETS={IMIS:'SLF automatic station (IMIS)',SLF:'SLF observer study plot',TAWES:'GeoSphere Austria station',MF:'Météo-France station, daily'};
+const NETS={IMIS:'SLF automatic station (IMIS)',SLF:'SLF observer study plot',TAWES:'GeoSphere Austria station',MF:'Météo-France station, daily',XEMA:'Meteocat automatic station (XEMA)'};
 const SRC={model:'SLF SNOWPACK model',measured:'measured',depth:'from depth sensor'};
 /* times: the app works in Alpine wall-clock time (Europe/Zurich), held as if it were UTC */
 const ZF=new Intl.DateTimeFormat('en-US',{timeZone:'Europe/Zurich',hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -368,7 +370,7 @@ function trimDays(d){if(!d)return d;let k=d.dates.length-1;while(k>=0&&d.hs[k]==
   return k<0?null:{dates:d.dates.slice(0,k+1),hs:d.hs.slice(0,k+1),hn:d.hn?d.hn.slice(0,k+1):null}}
 function ingest(j){
   live=j;liveAt=Date.now();series={};med={};
-  allStations=j.st.map(x=>({id:x.id,n:x.n,c:x.c,r:x.r,rn:x.c==='AT'?x.r:x.c==='FR'?(DEPT[x.r]||x.r):(CANTON[x.r]||x.r||x.c),net:x.net,em:x.e,e:x.e==null?null:x.e*3.28084,
+  allStations=j.st.map(x=>({id:x.id,n:x.n,c:x.c,r:x.r,rn:x.c==='AT'||x.c==='ES'?x.r:x.c==='FR'?(DEPT[x.r]||x.r):(CANTON[x.r]||x.r||x.c),net:x.net,em:x.e,e:x.e==null?null:x.e*3.28084,
     lat:x.lat,lon:x.lon,tz:TZH,hn:x.hn,nm:x.nm})).sort((a,b)=>a.n.localeCompare(b.n));
   for(const s of allStations){
     const h=j.h[s.id],d=trimDays(j.d[s.id]),sr={d:[],w:[],t:[],ws:[],wd:[],daily:false,hn:null,hnSrc:null};
@@ -435,7 +437,7 @@ async function loadRegion(force){
 }
 function statusLine(){
   if(!live)return'';const age=Math.max(0,Math.round((Date.now()-live.built)/60e3));
-  const bad=Object.entries(live.src||{}).filter(([,v])=>!v.ok).map(([k])=>({CH:'Swiss',AT:'Austrian',FR:'French'})[k]||k);
+  const bad=Object.entries(live.src||{}).filter(([,v])=>!v.ok).map(([k])=>({CH:'Swiss',AT:'Austrian',FR:'French',ES:'Catalan'})[k]||k);
   return`Station data from ${updatedAt.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})} (${age<60?age+' min':Math.round(age/60)+' h'} ago)`+(bad.length?` · ${bad.join(' and ')} source unavailable, showing the last good data`:'');
 }
 
@@ -668,7 +670,7 @@ function rangeRows(b,toInt,fmt,unit,col){const v=b.map(toInt),r=[['< '+fmt(v[0])
 async function renderLegend(){
   const L_=$('legendBody');let h='';const u=uL();
   if(S.tab==='new'){h+=`<div class="lt">New snow (${u})</div>`+snowLegRows();
-    if(S.avy)h+=`<div class="lt">Avalanche danger</div>`+(avyLoading?'<div class="note">Loading avalanche bulletins…</div>':avyErr?`<div class="note" style="color:var(--err)">${esc(avyErr)}</div>`:legRows(AVY_SCALE,'sq'))}
+    if(S.avy)h+=`<div class="lt">Avy danger</div>`+(avyLoading?'<div class="note">Loading avalanche bulletins…</div>':avyErr?`<div class="note" style="color:var(--err)">${esc(avyErr)}</div>`:legRows(AVY_SCALE,'sq'))}
   if(S.tab==='fc')h+=`<div class="lt">Forecast snow (${u})</div>`+snowLegRows();
   if(radarOn())h+=`<div class="lt">Radar</div><div class="note">Precipitation over the last 2 hours: light to dark blue as it gets heavier, snow in paler tones. Sharp up to a regional view, blurry when zoomed in.</div>`;
   if(S.tab==='pack'){const f=S.stField;
@@ -682,7 +684,7 @@ async function renderLegend(){
 }
 function updateCredits(){
   const c=[BASES[S.base]?.cr];
-  if(S.tab==='pack'||S.tab==='new')c.push('Stations: WSL Institute for Snow and Avalanche Research SLF; GeoSphere Austria; Météo-France (Licence Ouverte 2.0)');
+  if(S.tab==='pack'||S.tab==='new')c.push('Stations: WSL Institute for Snow and Avalanche Research SLF; GeoSphere Austria; Météo-France (Licence Ouverte 2.0); Meteocat (Generalitat de Catalunya open data)');
   if(S.tab==='new'&&S.avy)c.push('Avalanche danger: EAWS member services via avalanche.report; regions © EAWS');
   if(S.tab==='fc')c.push('Forecasts: weather models via Open-Meteo.com (CC BY 4.0)');
   if(radarOn())c.push('Weather data by RainViewer (rainviewer.com)');
@@ -701,7 +703,7 @@ function elevSel(){
 function renderStrip(){
   const t=S.tab,el=$('strip');
   if(t==='new')el.innerHTML=`<label class="sl">New snow: <b id="dl"></b><input type="range" id="days" min="0" max="7" step="1" value="${Math.min(S.days,7)}" aria-label="New snow window"></label>
-    ${elevSel()}<button class="chip" id="avyT" aria-pressed="${S.avy}"><b>Avalanche</b> danger</button><button class="chip" id="stT" aria-pressed="${S.newSt!==false}">Stations</button><button class="chip" id="rdT" aria-pressed="${!!S.radar}">Radar</button><span id="status"></span>`;
+    ${elevSel()}<button class="chip" id="avyT" aria-pressed="${S.avy}"><b>Avy</b> danger</button><button class="chip" id="stT" aria-pressed="${S.newSt!==false}">Stations</button><button class="chip" id="rdT" aria-pressed="${!!S.radar}">Radar</button><span id="status"></span>`;
   else if(t==='fc')el.innerHTML=`<label class="sl">Forecast new snow: <b id="dl"></b><input type="range" id="fdays" min="1" max="7" step="1" value="${S.fcDays}" aria-label="Forecast window"></label>
     ${elevSel()}<button class="chip" id="rdT" aria-pressed="${!!S.radar}">Radar</button><span id="status"></span>`;
   else if(t==='pack')el.innerHTML=`<label class="sl" style="gap:8px">Stations:<select id="stf" aria-label="What station bubbles show"><option value="depth">Depth</option><option value="pct">% of median</option><option value="temp">Temp</option><option value="wind">Wind</option></select></label>
@@ -809,13 +811,14 @@ function renderPage(){
      <td>${sn?.pct!=null?sn.pct+'%':'—'}</td><td class="${(sn?.temp??0)>32?'warm':''}">${sn?tmp(sn.temp):'—'}</td></tr>`).join('')}</tbody></table></div></div>`;
   p.querySelector('tbody').onclick=e=>{const tr=e.target.closest('tr[data-id]');if(tr)openDetail(tr.dataset.id)};
 }
-const ABOUT=`<div class="pg about"><h2>Snow Buddy Alps</h2><p class="sub">Web version 0.2 (limited release) · Buddy Climber</p>
-<p>Snow depth, new snow and snowpack from Swiss, Austrian and French snow stations, 7-day model snow forecasts and today’s avalanche danger across the Alps and Pyrenees, for ski tourers, climbers and anyone heading into the mountains.</p>
+const ABOUT=`<div class="pg about"><h2>Snow Buddy Alps</h2><p class="sub">Web version 0.3 (limited release) · Buddy Climber</p>
+<p>Snow depth, new snow and snowpack from Swiss, Austrian, French and Catalan snow stations, 7-day model snow forecasts and today’s avalanche danger across the Alps and Pyrenees, for ski tourers, climbers and anyone heading into the mountains.</p>
 <h3>Data sources</h3><ul>
 <li>Switzerland and Liechtenstein: WSL Institute for Snow and Avalanche Research SLF: automatic IMIS snow stations (half-hourly) and observer study plots (daily), through the SLF Measurement API and the SLF data archive. Data under the SLF Data Service terms of use.</li>
 <li>Austria: GeoSphere Austria (TAWES stations, 10-minute snow depth, temperature and wind; daily climate stations for the season, manual new snow and the medians), through the GeoSphere Data Hub (CC BY 4.0).</li>
 <li>France (Alps and Pyrenees): Météo-France daily climate data (Nivôse high-mountain stations, ski-area snow sites and climate stations), from data.gouv.fr under the Licence Ouverte 2.0. These files are published once a day and run 1–2 days behind.</li>
-<li>Medians: the median snow depth for each date over the last 30 complete seasons, computed from the SLF, GeoSphere and Météo-France archives; stations with fewer than 10 seasons have none.</li>
+<li>Spain (Catalan Pyrenees and Val d’Aran): Servei Meteorològic de Catalunya (Meteocat) automatic stations (XEMA), half-hourly snow depth, temperature and wind, from the Generalitat de Catalunya open data portal.</li>
+<li>Medians: the median snow depth for each date over the last 30 complete seasons, computed from the SLF, GeoSphere, Météo-France and Meteocat archives; stations with fewer than 10 seasons have none.</li>
 <li>Forecasts: weather models via Open-Meteo.com (CC BY 4.0), with Open-Meteo’s best model for each point, adjusted to the station’s elevation.</li>
 <li>Radar: the last 2 hours of weather radar, “Weather data by RainViewer” (rainviewer.com), free for personal and small-scale use.</li>
 <li>Avalanche danger: the European Avalanche Warning Services (EAWS) member services, via avalanche.report; region outlines © EAWS (regions.avalanches.org).</li>
@@ -857,7 +860,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('detail').hid
 function renderDTab(){
   document.querySelectorAll('.dtabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.d===dTab));
   const s=stationFor(dId);if(!s)return;const body=$('dbody');
-  const links=`<div class="links">${s.c==='FR'?`<a class="btn" href="https://meteofrance.com/meteo-montagne" target="_blank" rel="noopener">Météo-France mountain weather</a>`:s.c==='AT'?`<a class="btn" href="https://www.geosphere.at/de/wetter/aktuelle-messwerte" target="_blank" rel="noopener">GeoSphere measurements</a>`
+  const links=`<div class="links">${s.c==='ES'?`<a class="btn" href="https://www.meteo.cat/observacions/xema" target="_blank" rel="noopener">Meteocat stations</a>`:s.c==='FR'?`<a class="btn" href="https://meteofrance.com/meteo-montagne" target="_blank" rel="noopener">Météo-France mountain weather</a>`:s.c==='AT'?`<a class="btn" href="https://www.geosphere.at/de/wetter/aktuelle-messwerte" target="_blank" rel="noopener">GeoSphere measurements</a>`
     :`<a class="btn" href="https://www.slf.ch/en/avalanche-bulletin-and-snow-situation/measured-values/" target="_blank" rel="noopener">SLF measured values</a>`}
     <a class="btn" href="https://www.google.com/maps?q=${s.lat},${s.lon}" target="_blank" rel="noopener">Google Maps</a></div>`;
   if(dTab==='fc'){
@@ -918,7 +921,7 @@ function niceStep(r){const raw=r/4||1,m=10**Math.floor(Math.log10(raw)),n=raw/m;
 
 const seasonCache={};
 async function loadHistory(s){
-  const c=s.c==='AT'||s.c==='FR'?s.c:'CH';
+  const c=['AT','FR','ES'].includes(s.c)?s.c:'CH';
   if(!seasonCache[c]||Date.now()-seasonCache[c].at>30*60e3)seasonCache[c]={at:Date.now(),j:await getJSON(DATA+'season-'+c+'.json?t='+Math.floor(Date.now()/300e3),{timeout:60000})};
   const j=seasonCache[c].j,z=j.st[s.id];if(!z)throw new Error('No season data for '+s.n+' yet');
   const n=Math.max(z.hs.length,z.hn.length,z.ta.length,1),st=Date.parse(j.start+'T12:00Z'),dates=[];
@@ -941,7 +944,7 @@ function historyHtml(h,s){
    ${h.hnCum.some(v=>v!=null)?`<div class="cc"><h5>New snow, season total</h5><div class="fig" id="hNew"></div></div>`:''}
    ${h.temp.some(v=>v!=null)?`<div class="cc"><h5>Daily mean temperature</h5><div class="fig" id="hTmp"></div><div class="keys"><span><i style="border-color:#F57C00"></i>Daily mean</span><span><i style="border-color:#E53935;border-top-style:dashed"></i>Freezing</span></div></div>`:''}
    <p class="note">Season since Oct 1. ${h.nm?`Median of ${h.nm[0]} seasons (${yr(h.nm[1])} to ${yr(h.nm[2])}).`:'No median: the station has fewer than 10 seasons of records.'}
-   ${s.c==='FR'?'Daily values from Météo-France climate data, published 1–2 days late.':s.c==='AT'?'Daily values come from the GeoSphere climate station at the same site.':s.net==='IMIS'?'Daily values from SLF; new snow modelled by SNOWPACK.':'Daily values measured by SLF observers.'}</p>`;
+   ${s.c==='ES'?'Daily values: the Meteocat station’s 06:00 UTC reading; records since 2009.':s.c==='FR'?'Daily values from Météo-France climate data, published 1–2 days late.':s.c==='AT'?'Daily values come from the GeoSphere climate station at the same site.':s.net==='IMIS'?'Daily values from SLF; new snow modelled by SNOWPACK.':'Daily values measured by SLF observers.'}</p>`;
 }
 function drawHistory(h){
   const cv=a=>a.map(v=>v==null?null:M()?v:v/2.54),tv=a=>a.map(v=>v==null?null:M()?v:v*9/5+32);

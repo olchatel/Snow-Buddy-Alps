@@ -8,6 +8,7 @@
      season-CH.json    this season's daily snow depth / new snow per Swiss station, with the median curve
      season-AT.json    the same for Austria (via the matching GeoSphere climate station)
      season-FR.json    the same for the French Alps and Pyrenees (Météo-France daily climate files, 1–2 days behind)
+     season-ES.json    the same for the Catalan Pyrenees and Val d'Aran (Meteocat XEMA automatic stations)
      avy-regions.json  simplified EAWS avalanche micro-regions for the Alps, with English names
    The cache folder (kept between runs by actions/cache) holds the medians, which take a while to build,
    and the season so far, so a failed source never empties the site. */
@@ -339,6 +340,72 @@ async function france() {
   return finish('FR', st, {}, d, season, arch.normals);
 }
 
+/* ================================================================== Spain: Catalan Pyrenees + Val d'Aran (Meteocat XEMA)
+   Open data of the Generalitat de Catalunya (Socrata). Variable 38 = snow depth, half-hourly since 2009, timestamps in UTC.
+   It was published in mm until mid-2021 and in cm since; 32 = temperature °C, 30 = wind m/s, 31 = wind direction. */
+const XEMA = 'https://analisi.transparenciacatalunya.cat/resource/';
+const XEMA_MM_UNTIL = Date.UTC(2021, 6, 1);
+const xemaDepth = (v, ms) => { const x = num(v); return x == null ? null : okDepth(ms < XEMA_MM_UNTIL ? x / 10 : x); };
+const xemaTime = s => Date.parse(String(s).replace(/Z?$/, 'Z'));
+const soqlTime = ms => new Date(ms).toISOString().slice(0, 19);
+async function soqlAll(ds, params, page = 50000) {
+  const out = [];
+  for (let off = 0; ; off += page) {
+    const r = await get(XEMA + ds + '.json?' + new URLSearchParams({ ...params, $limit: String(page), $offset: String(off) }), { timeout: 240e3 });
+    out.push(...r); if (r.length < page) return out;
+  }
+}
+async function spain() {
+  log('ES: Meteocat XEMA stations (Catalan Pyrenees)');
+  const meta = (await soqlAll('yqwd-vj5e', {})).filter(m => m.codi_estat_ema === '2' && num(m.latitud) >= 42.0 && num(m.longitud) != null);
+  const inList = meta.map(m => `'${String(m.codi_estacio).replace(/'/g, '')}'`).join(',');
+  const rows = await soqlAll('nzvn-apee', { $select: 'codi_estacio,codi_variable,data_lectura,valor_lectura', $order: 'data_lectura',
+    $where: `codi_variable in('38','32','30','31') AND data_lectura>'${soqlTime(NOW - 7 * D - 2 * H)}' AND codi_estacio in(${inList})` });
+  const pts = {};
+  for (const r of rows) {
+    const t = xemaTime(r.data_lectura), v = r.valor_lectura, p = (pts[r.codi_estacio] ||= new Map()), o = p.get(t) || { t };
+    if (r.codi_variable === '38') o.hs = xemaDepth(v, t); else if (r.codi_variable === '32') o.ta = num(v); else if (r.codi_variable === '30') o.vw = num(v); else o.dw = num(v);
+    p.set(t, o);
+  }
+  const h = {}, st = [];
+  for (const m of meta) {
+    const p = pts[m.codi_estacio]; if (!p) continue;
+    const arr = [...p.values()]; if (!arr.some(x => x.hs != null)) continue;          /* only stations with a snow-depth sensor */
+    const hr = hourly(arr, ['hs', 'ta', 'vw', 'dw']); if (!hr) continue;
+    const id = 'ES:' + m.codi_estacio;
+    h[id] = { t0: hr.t0, hs: hr.hs.map(r1), ta: hr.ta.map(r1), vw: hr.vw.map(r1), dw: hr.dw.map(r0) };
+    st.push({ id, code: m.codi_estacio, n: String(m.nom_estacio).replace(/\s*\([\d.,]+ m\)/, '').trim(), c: 'ES', r: m.nom_comarca, net: 'XEMA', e: r0(num(m.altitud)), lat: r1n(num(m.latitud)), lon: r1n(num(m.longitud)), hn: null });
+  }
+  if (!st.length) throw new Error('no XEMA snow stations');
+
+  /* medians and the season so far: one reading a day (06:00 UTC) since 2009, rebuilt weekly */
+  let arch = await readJSON(path.join(CACHE, 'archive-ES.json'));
+  if (!arch || arch.hy !== HY || NOW - arch.built > 7 * D || st.some(s => !(s.id in arch.done))) {
+    log('ES: rebuilding medians from the XEMA archive (' + st.length + ' stations)');
+    arch = { hy: HY, built: NOW, normals: {}, season: {}, done: {} }; for (const s of st) arch.done[s.id] = 1;
+    const codes = st.map(s => `'${s.code}'`).join(','), by = {};
+    const daily = await soqlAll('nzvn-apee', { $select: 'codi_estacio,data_lectura,valor_lectura', $order: 'data_lectura',
+      $where: `codi_variable='38' AND date_extract_hh(data_lectura)=6 AND codi_estacio in(${codes})` });
+    for (const r of daily) {
+      const t = xemaTime(r.data_lectura), hs = xemaDepth(r.valor_lectura, t); if (hs == null) continue;
+      const hy = hyearOf(t), d = Math.floor((t - seasonStart(hy)) / D); if (d < 0 || d >= SEASON_LEN) continue;
+      const m = (by['ES:' + r.codi_estacio] ||= new Map()); if (!m.has(hy)) m.set(hy, new Array(SEASON_LEN).fill(null));
+      const a = m.get(hy); if (a[d] == null) a[d] = hs;                                  /* the 06:00 reading, not 06:30 */
+    }
+    for (const id in by) { const n = normalsFrom(by[id]); if (n) arch.normals[id] = n; const cur = by[id].get(HY); if (cur) arch.season[id] = cur.slice(0, TODAY + 1); }
+    await writeJSON(path.join(CACHE, 'archive-ES.json'), arch);
+  }
+  let season = await readJSON(path.join(CACHE, 'season-ES.json'));
+  if (!season || season.hy !== HY) season = { hy: HY, st: {} };
+  for (const id in arch.season) { const z = season.st[id] ||= emptySeason(); arch.season[id].forEach((v, d) => { if (v != null && z.hs[d] == null) z.hs[d] = v; }); }
+  for (const s of st) {                                     /* top up from the last 7 days: the 06:00 UTC reading */
+    const x = h[s.id], z = season.st[s.id] ||= emptySeason();
+    x.hs.forEach((v, i) => { const t = x.t0 + i * H; if (v == null || new Date(t).getUTCHours() !== 6) return; const d = dayIdx(dateOf(t)); if (d >= 0 && d <= TODAY) z.hs[d] = v; });
+  }
+  await writeJSON(path.join(CACHE, 'season-ES.json'), season);
+  return finish('ES', st, h, {}, season, arch.normals);
+}
+
 /* common output for one country: station list, readings, today's medians, season file */
 async function finish(c, st, h, d, season, normals) {
   const med = {}, seasonOut = { built: NOW, start: dateOf(seasonStart(HY)), st: {} };
@@ -402,7 +469,7 @@ async function avyRegions() {
 /* ================================================================== main */
 await fs.mkdir(OUT, { recursive: true }); await fs.mkdir(CACHE, { recursive: true });
 const status = {}, parts = [];
-for (const [c, fn] of [['CH', switzerland], ['AT', austria], ['FR', france]]) {
+for (const [c, fn] of [['CH', switzerland], ['AT', austria], ['FR', france], ['ES', spain]]) {
   try { parts.push(await fn()); status[c] = { ok: true, at: NOW }; }
   catch (e) {
     log(c + ' FAILED:', e.stack || e.message);
@@ -412,7 +479,7 @@ for (const [c, fn] of [['CH', switzerland], ['AT', austria], ['FR', france]]) {
     else status[c] = { ok: false, at: null, err: String(e.message).slice(0, 200) };
   }
 }
-for (const c of ['CH', 'AT', 'FR']) { const s = await readJSON(path.join(OUT, 'season-' + c + '.json')); if (s) await writeJSON(path.join(CACHE, 'season-out-' + c + '.json'), s); }
+for (const c of ['CH', 'AT', 'FR', 'ES']) { const s = await readJSON(path.join(OUT, 'season-' + c + '.json')); if (s) await writeJSON(path.join(CACHE, 'season-out-' + c + '.json'), s); }
 try { await avyRegions(); } catch (e) { log('EAWS FAILED:', e.message); const a = await readJSON(path.join(CACHE, 'avy-regions.json')); if (a) await writeJSON(path.join(OUT, 'avy-regions.json'), a); }
 const live = { v: 1, built: NOW, src: status, st: [], h: {}, d: {}, med: {} };
 for (const p of parts) { live.st.push(...p.st); Object.assign(live.h, p.h); Object.assign(live.d, p.d); Object.assign(live.med, p.med); }

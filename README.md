@@ -15,7 +15,7 @@ Your favorites and settings are kept in your own browser on that device.
 
 ## Data
 
-WSL Institute for Snow and Avalanche Research SLF (IMIS stations and observer study plots), GeoSphere Austria (CC BY 4.0), Météo-France (Licence Ouverte 2.0), Open-Meteo weather models (CC BY 4.0), EAWS avalanche warning services via avalanche.report, OpenTopoMap, swisstopo and Esri base maps.
+WSL Institute for Snow and Avalanche Research SLF (IMIS stations and observer study plots), GeoSphere Austria (CC BY 4.0), Météo-France (Licence Ouverte 2.0), Meteocat (Generalitat de Catalunya open data), Open-Meteo weather models (CC BY 4.0), EAWS avalanche warning services via avalanche.report, OpenTopoMap, swisstopo and Esri base maps.
 Always read the full avalanche bulletin before going into the backcountry.
 
 ## How it works (for the maintainer)
