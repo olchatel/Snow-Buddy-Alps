@@ -113,7 +113,8 @@ main:not(.noside) #sideBtn svg{transform:rotate(180deg)}
 #credPop ul{margin:0;padding-left:16px}#credPop li{margin:2px 0}
 .leaflet-control-attribution{display:none}
 #player{left:50%;bottom:30px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 12px}
-#player input{width:200px}
+#player input{width:min(200px,30vw)}
+#rtime{white-space:nowrap}
 /* bubbles */
 .bub{position:absolute;transform:translate(-50%,-50%);border-radius:50%;display:flex;align-items:center;justify-content:center;font:700 11.5px/1 "Roboto Condensed",Roboto,sans-serif;border:1px solid rgba(0,0,0,.35);box-shadow:0 1px 2px rgba(0,0,0,.35);cursor:pointer;white-space:nowrap}
 .bub.old{opacity:.45}
@@ -518,7 +519,7 @@ const BASES={
 };
 function initMap(){
   map=L.map('map',{zoomSnap:.5,worldCopyJump:true,attributionControl:false,zoomControl:false});L.control.zoom({position:'bottomright'}).addTo(map);
-  map.createPane('rast');map.getPane('rast').style.zIndex=350;
+  map.createPane('rast');map.getPane('rast').style.zIndex=390;
   map.createPane('avy');map.getPane('avy').style.zIndex=380;
   rasterG=L.layerGroup().addTo(map);avyG=L.layerGroup().addTo(map);camG=L.layerGroup().addTo(map);markerG=L.layerGroup().addTo(map);
   setBase();
@@ -531,9 +532,38 @@ function initMap(){
 function setBase(){if(baseL)map.removeLayer(baseL);const b=BASES[S.base]||BASES.topo;baseL=L.layerGroup(b.make()).addTo(map);updateCredits()}
 function fitRegion(){if(!map||!stations.length)return;map.fitBounds(stations.map(s=>[s.lat,s.lon]),{padding:[30,30],maxZoom:9})}
 /* no gridded snow or radar layers in the Alps version yet: station bubbles only */
-async function renderRasters(){updateCredits()}
-function showFrame(){}
-function stopRadar(){const P=$('player');if(P)P.hidden=true}
+/* radar: RainViewer's past 2 hours (free for personal and small-scale use; tiles up to zoom 7, stretched beyond) */
+const RAINVIEWER='https://api.rainviewer.com/public/weather-maps.json';
+const radarOn=()=>(S.tab==='new'||S.tab==='fc')&&!!S.radar;
+async function renderRasters(){
+  updateCredits();
+  if(!radarOn()){if(radarFrames.length||rasterKey){rasterG.clearLayers();radarFrames=[];rasterKey=''}stopRadar();return}
+  const stamp=Math.floor(Date.now()/300e3),key='rv'+stamp;
+  if(key===rasterKey){if(radarFrames.length)showFrame();return}
+  rasterKey=key;
+  let j;try{j=await getJSON(RAINVIEWER+'?t='+stamp,{timeout:15000,tries:2})}catch(e){if(rasterKey===key){rasterKey='';setStatus('Radar is unavailable right now')}return}
+  if(rasterKey!==key||!radarOn())return;
+  const past=(j.radar&&j.radar.past)||[],pick=past.filter((_,i)=>(past.length-1-i)%2===0);   /* every 20 minutes */
+  clearTimeout(radarTimer);rasterG.clearLayers();
+  radarFrames=pick.map(f=>({t:f.time*1000,ly:L.tileLayer(j.host+f.path+'/256/{z}/{x}/{y}/2/1_1.png',{pane:'rast',opacity:0,maxNativeZoom:7,maxZoom:18})}));
+  radarFrames.forEach(f=>rasterG.addLayer(f.ly));
+  radarIdx=radarFrames.length-1;
+  const P=$('player');
+  if(radarFrames.length){P.hidden=false;
+    P.innerHTML=`<button class="chip" id="rpp" aria-label="Play or pause the radar">${radarPlaying?'❚❚':'▶'}</button><input type="range" id="rfr" min="0" max="${radarFrames.length-1}" value="${radarIdx}" aria-label="Radar time"><span id="rtime"></span><a href="https://www.rainviewer.com/" target="_blank" rel="noopener" style="font-size:11px;color:var(--mute)">RainViewer</a>`;
+    $('rpp').onclick=()=>{radarPlaying=!radarPlaying;$('rpp').textContent=radarPlaying?'❚❚':'▶';tickRadar()};
+    $('rfr').oninput=e=>{radarPlaying=false;$('rpp').textContent='▶';radarIdx=+e.target.value;showFrame()};
+    setTimeout(tickRadar,1500)}
+  showFrame();
+}
+function showFrame(){
+  radarFrames.forEach((f,i)=>f.ly.setOpacity(i===radarIdx?.7:0));
+  const t=$('rtime'),f=radarFrames[radarIdx];
+  if(t&&f){const ago=Math.round((Date.now()-f.t)/60e3);t.textContent='Radar '+new Date(f.t).toLocaleTimeString([], {hour:'numeric',minute:'2-digit',timeZone:'Europe/Zurich'})+(ago>=5?` (${ago<60?ago+' min':Math.round(ago/6)/10+' h'} ago)`:' (latest)')}
+  const r=$('rfr');if(r)r.value=radarIdx;
+}
+function tickRadar(){clearTimeout(radarTimer);if(!radarPlaying||radarFrames.length<2||!radarOn())return;radarIdx=(radarIdx+1)%radarFrames.length;showFrame();radarTimer=setTimeout(tickRadar,radarIdx===radarFrames.length-1?2000:700)}
+function stopRadar(){clearTimeout(radarTimer);const P=$('player');if(P)P.hidden=true}
 
 /* station bubbles */
 function mode(){return S.tab==='new'?'new':S.tab==='fc'?'fc':S.stField}
@@ -640,6 +670,7 @@ async function renderLegend(){
   if(S.tab==='new'){h+=`<div class="lt">New snow (${u})</div>`+snowLegRows();
     if(S.avy)h+=`<div class="lt">Avalanche danger</div>`+(avyLoading?'<div class="note">Loading avalanche bulletins…</div>':avyErr?`<div class="note" style="color:var(--err)">${esc(avyErr)}</div>`:legRows(AVY_SCALE,'sq'))}
   if(S.tab==='fc')h+=`<div class="lt">Forecast snow (${u})</div>`+snowLegRows();
+  if(radarOn())h+=`<div class="lt">Radar</div><div class="note">Precipitation over the last 2 hours: light to dark blue as it gets heavier, snow in paler tones. Sharp up to a regional view, blurry when zoomed in.</div>`;
   if(S.tab==='pack'){const f=S.stField;
     h+=`<div class="lt">Stations: ${({depth:'snow depth',pct:'% of median depth',temp:'temperature',wind:'wind'})[f]}</div>`+legRows(
       f==='depth'?cmRows(DEPTH_CM,depthColor).map(([l,c])=>[l+' '+u,c]):
@@ -654,6 +685,7 @@ function updateCredits(){
   if(S.tab==='pack'||S.tab==='new')c.push('Stations: WSL Institute for Snow and Avalanche Research SLF; GeoSphere Austria; Météo-France (Licence Ouverte 2.0)');
   if(S.tab==='new'&&S.avy)c.push('Avalanche danger: EAWS member services via avalanche.report; regions © EAWS');
   if(S.tab==='fc')c.push('Forecasts: weather models via Open-Meteo.com (CC BY 4.0)');
+  if(radarOn())c.push('Weather data by RainViewer (rainviewer.com)');
   $('credPop').innerHTML='<b>Map credits</b><ul>'+c.filter(Boolean).map(x=>`<li>${esc(x)}</li>`).join('')+'</ul>';
 }
 function showCredits(open){$('credPop').hidden=!open;$('credBtn').setAttribute('aria-expanded',open)}
@@ -669,9 +701,9 @@ function elevSel(){
 function renderStrip(){
   const t=S.tab,el=$('strip');
   if(t==='new')el.innerHTML=`<label class="sl">New snow: <b id="dl"></b><input type="range" id="days" min="0" max="7" step="1" value="${Math.min(S.days,7)}" aria-label="New snow window"></label>
-    ${elevSel()}<button class="chip" id="avyT" aria-pressed="${S.avy}"><b>Avalanche</b> danger</button><button class="chip" id="stT" aria-pressed="${S.newSt!==false}">Stations</button><span id="status"></span>`;
+    ${elevSel()}<button class="chip" id="avyT" aria-pressed="${S.avy}"><b>Avalanche</b> danger</button><button class="chip" id="stT" aria-pressed="${S.newSt!==false}">Stations</button><button class="chip" id="rdT" aria-pressed="${!!S.radar}">Radar</button><span id="status"></span>`;
   else if(t==='fc')el.innerHTML=`<label class="sl">Forecast new snow: <b id="dl"></b><input type="range" id="fdays" min="1" max="7" step="1" value="${S.fcDays}" aria-label="Forecast window"></label>
-    ${elevSel()}<span id="status"></span>`;
+    ${elevSel()}<button class="chip" id="rdT" aria-pressed="${!!S.radar}">Radar</button><span id="status"></span>`;
   else if(t==='pack')el.innerHTML=`<label class="sl" style="gap:8px">Stations:<select id="stf" aria-label="What station bubbles show"><option value="depth">Depth</option><option value="pct">% of median</option><option value="temp">Temp</option><option value="wind">Wind</option></select></label>
     ${elevSel()}<span id="status"></span>`;
   else el.innerHTML=`<span id="status"></span>`;
@@ -681,6 +713,7 @@ function renderStrip(){
     $('days').oninput=e=>{S.days=+e.target.value;upd();clearTimeout(e.target._t);e.target._t=setTimeout(()=>{save();renderAll()},120)}}
   if($('fdays')){const upd=()=>dl.textContent=`next ${S.fcDays} day${S.fcDays>1?'s':''}`;upd();$('fdays').oninput=e=>{S.fcDays=+e.target.value;upd();save();renderAll()}}
   if($('avyT'))$('avyT').onclick=()=>{S.avy=!S.avy;save();hideCard();renderStrip();if(S.avy)loadAvy();renderAll()};
+  if($('rdT'))$('rdT').onclick=()=>{S.radar=!S.radar;radarPlaying=true;save();renderStrip();renderAll()};
   if($('stT'))$('stT').onclick=()=>{S.newSt=S.newSt===false;save();renderStrip();renderAll()};
   if($('stf')){$('stf').value=S.stField;$('stf').onchange=e=>{S.stField=e.target.value;save();renderAll()}}
   if($('minE')){$('minE').value=String(S.minE||0);$('minE').onchange=e=>{S.minE=+e.target.value;save();applyRegion();renderAll();if(S.tab==='fc')loadForecast()}}
@@ -784,6 +817,7 @@ const ABOUT=`<div class="pg about"><h2>Snow Buddy Alps</h2><p class="sub">Web ve
 <li>France (Alps and Pyrenees): Météo-France daily climate data (Nivôse high-mountain stations, ski-area snow sites and climate stations), from data.gouv.fr under the Licence Ouverte 2.0. These files are published once a day and run 1–2 days behind.</li>
 <li>Medians: the median snow depth for each date over the last 30 complete seasons, computed from the SLF, GeoSphere and Météo-France archives; stations with fewer than 10 seasons have none.</li>
 <li>Forecasts: weather models via Open-Meteo.com (CC BY 4.0), with Open-Meteo’s best model for each point, adjusted to the station’s elevation.</li>
+<li>Radar: the last 2 hours of weather radar, “Weather data by RainViewer” (rainviewer.com), free for personal and small-scale use.</li>
 <li>Avalanche danger: the European Avalanche Warning Services (EAWS) member services, via avalanche.report; region outlines © EAWS (regions.avalanches.org).</li>
 <li>Maps: Leaflet; OpenTopoMap (CC-BY-SA); © swisstopo; Esri; © OpenStreetMap contributors.</li></ul>
 <h3>How “new snow” is worked out</h3><p>Where a station reports daily new snow, Snow Buddy adds up those values: measured by SLF observers or GeoSphere staff, or modelled by SLF’s SNOWPACK model at the IMIS stations. For “since midnight”, and at stations without daily values, it uses the depth sensor: a 7-hour running median, then every rise of 2.5 cm (1") or more, letting the baseline follow settling and melt. That is an estimate, not a snow-board measurement. Each station shows which method it used.</p>
@@ -949,7 +983,7 @@ function renderAll(){
   if(dId&&!$('detail').hidden)renderDStats();
 }
 function setTab(t){
-  S.tab=t;save();hideCard();
+  S.tab=t;save();hideCard();if(!['new','fc'].includes(t)&&rasterG){rasterG.clearLayers();radarFrames=[];rasterKey='';stopRadar()}
   document.querySelectorAll('#nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.tab===t?'page':'false'));
   const mapTab=['pack','new','fc'].includes(t);
   $('main').style.display=mapTab?'':'none';$('page').style.display=mapTab?'none':'block';
