@@ -2,7 +2,7 @@
   "name": "Snow Buddy Alps",
   "short_name": "Snow Buddy Alps",
   "description": "Snow depth, new snow, snowpack and 7-day snow forecasts for Swiss, Austrian and French snow stations, with avalanche danger across the Alps and Pyrenees.",
-  "id": "./",
+  "id": "/Snow-Buddy-Alps/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
