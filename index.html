@@ -552,12 +552,14 @@ function computeSnaps(){SN=new Map();for(const s of stations)SN.set(s.id,snap(s,
 function renderMarkers(){
   if(!map)return;markerG.clearLayers();
   if(S.tab==='pack'&&!S.stOn)return;
+  if(S.tab==='new'&&S.newSt===false)return;
   const md=mode(),labelled=map.getZoom()>=labelZoom(),items=[];
+  const small=S.tab==='new'&&S.avy&&!labelled;   /* with avalanche danger on, keep the stations to small dots until zoomed in */
   for(const s of stations){const b=bubbleVal(s,SN.get(s.id),md);if(b)items.push([s,b])}
   items.sort((a,b)=>a[1].v-b[1].v);
   for(const[s,b]of items){
     let r;const tw=b.t.length*6.6;
-    if(md==='new'||md==='fc'){const v=Math.min(Math.max(b.v,0),18);r=labelled?Math.max(11+v*.3,tw/2+4):5+v*.45}else r=labelled?Math.max(11,tw/2+4):5;
+    if(small)r=3.5;else if(md==='new'||md==='fc'){const v=Math.min(Math.max(b.v,0),18);r=labelled?Math.max(11+v*.3,tw/2+4):5+v*.45}else r=labelled?Math.max(11,tw/2+4):5;
     const sn=SN.get(s.id),old=md!=='fc'&&sn&&sn.old;
     const html=`<div class="bub${old?' old':''}" style="width:${2*r}px;height:${2*r}px;background:${b.c};color:${textOn(b.c)}">${labelled?esc(b.t):''}</div>`;
     const m=L.marker([s.lat,s.lon],{icon:L.divIcon({className:'',html,iconSize:[0,0]}),keyboard:false});
@@ -586,7 +588,12 @@ async function loadAvy(){
     let r=null,day=null;
     for(const d of bulletinDays()){try{r=await getJSON(EAWS_RATINGS+d+'/'+d+'.ratings.json',{timeout:30000,tries:1});day=d;break}catch(e){}}
     if(!r)throw new Error('no bulletin');
-    avy={day,ratings:r.maxDangerRatings||{}};avyAt=Date.now();
+    avy={day,ratings:r.maxDangerRatings||{},sub:{}};avyAt=Date.now();
+    /* Switzerland: SLF's finer steps (2-, 3=, 3+) from its own bulletin, when it is for the same day */
+    try{const V={low:1,moderate:2,considerable:3,high:4,very_high:5},g=await getJSON('https://aws.slf.ch/api/bulletin/caaml/en/geojson',{timeout:20000,tries:1});
+      for(const f of g.features||[]){const p=f.properties||{};if(!p.dangerRatings||!p.validTime||String(p.validTime.endTime).slice(0,10)!==day)continue;
+        const dr=p.dangerRatings.reduce((a,b)=>(V[b.mainValue]||0)>(V[a.mainValue]||0)?b:a),sd=dr.customData?.CH?.subdivision;
+        for(const x of p.regions||[])avy.sub[x.regionID]=sd==='minus'?'−':sd==='plus'?'+':sd==='neutral'?'=':''}}catch(e){}
   }catch(e){avyErr='Avalanche bulletins unavailable'}
   avyLoading=false;renderAvy();renderLegend();
 }
@@ -612,7 +619,7 @@ function showAvyCard(id){
   const times=am!=null&&pm!=null&&am!==pm?row('Morning',am)+row('Afternoon',pm):'';
   const[lt,lk]=avyLink(id);
   showCard(`<h4>${esc(avyName(id))}</h4><div class="sub">${esc([avyArea(id),id].filter(Boolean).join(' · '))}</div>
-   <div class="lr" style="margin:8px 0;font-weight:700;font-size:15px"><span class="dot" style="width:18px;height:18px;background:${v>=1?EAWS_COL[v]:'#888'}"></span>${v>=1?v+' – '+DNAME[v]+' (highest)':'No rating'}</div>${bands}${times}
+   <div class="lr" style="margin:8px 0;font-weight:700;font-size:15px"><span class="dot" style="width:18px;height:18px;background:${v>=1?EAWS_COL[v]:'#888'}"></span>${v>=1?v+(avy.sub[id]||'')+' – '+DNAME[v]+' (highest)':'No rating'}</div>${bands}${times}
    <div class="sub">Bulletin for ${esc(fmtDay(avy.day))}</div>
    <p class="note">The region’s highest rating only. Danger varies by elevation, aspect and time of day: read the full bulletin before you go.</p>
    <a class="btn pri" href="${lk}" target="_blank" rel="noopener">${esc(lt)}</a>`);
@@ -662,7 +669,7 @@ function elevSel(){
 function renderStrip(){
   const t=S.tab,el=$('strip');
   if(t==='new')el.innerHTML=`<label class="sl">New snow: <b id="dl"></b><input type="range" id="days" min="0" max="7" step="1" value="${Math.min(S.days,7)}" aria-label="New snow window"></label>
-    ${elevSel()}<button class="chip" id="avyT" aria-pressed="${S.avy}"><b>Avalanche</b> danger</button><span id="status"></span>`;
+    ${elevSel()}<button class="chip" id="avyT" aria-pressed="${S.avy}"><b>Avalanche</b> danger</button><button class="chip" id="stT" aria-pressed="${S.newSt!==false}">Stations</button><span id="status"></span>`;
   else if(t==='fc')el.innerHTML=`<label class="sl">Forecast new snow: <b id="dl"></b><input type="range" id="fdays" min="1" max="7" step="1" value="${S.fcDays}" aria-label="Forecast window"></label>
     ${elevSel()}<span id="status"></span>`;
   else if(t==='pack')el.innerHTML=`<label class="sl" style="gap:8px">Stations:<select id="stf" aria-label="What station bubbles show"><option value="depth">Depth</option><option value="pct">% of median</option><option value="temp">Temp</option><option value="wind">Wind</option></select></label>
@@ -674,6 +681,7 @@ function renderStrip(){
     $('days').oninput=e=>{S.days=+e.target.value;upd();clearTimeout(e.target._t);e.target._t=setTimeout(()=>{save();renderAll()},120)}}
   if($('fdays')){const upd=()=>dl.textContent=`next ${S.fcDays} day${S.fcDays>1?'s':''}`;upd();$('fdays').oninput=e=>{S.fcDays=+e.target.value;upd();save();renderAll()}}
   if($('avyT'))$('avyT').onclick=()=>{S.avy=!S.avy;save();hideCard();renderStrip();if(S.avy)loadAvy();renderAll()};
+  if($('stT'))$('stT').onclick=()=>{S.newSt=S.newSt===false;save();renderStrip();renderAll()};
   if($('stf')){$('stf').value=S.stField;$('stf').onchange=e=>{S.stField=e.target.value;save();renderAll()}}
   if($('minE')){$('minE').value=String(S.minE||0);$('minE').onchange=e=>{S.minE=+e.target.value;save();applyRegion();renderAll();if(S.tab==='fc')loadForecast()}}
   setStatus(lastStatus);
