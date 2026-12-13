@@ -383,9 +383,12 @@ async function spain() {
   if (!arch || arch.hy !== HY || NOW - arch.built > 7 * D || st.some(s => !(s.id in arch.done))) {
     log('ES: rebuilding medians from the XEMA archive (' + st.length + ' stations)');
     arch = { hy: HY, built: NOW, normals: {}, season: {}, done: {} }; for (const s of st) arch.done[s.id] = 1;
-    const codes = st.map(s => `'${s.code}'`).join(','), by = {};
-    const daily = await soqlAll('nzvn-apee', { $select: 'codi_estacio,data_lectura,valor_lectura', $order: 'data_lectura',
-      $where: `codi_variable='38' AND date_extract_hh(data_lectura)=6 AND codi_estacio in(${codes})` });
+    const by = {}, daily = [];
+    const fails = await pool(st, 4, async s => {             /* one station per query: ~10 s each, far quicker than one big query */
+      daily.push(...await soqlAll('nzvn-apee', { $select: 'codi_estacio,data_lectura,valor_lectura', $order: 'data_lectura',
+        $where: `codi_variable='38' AND date_extract_hh(data_lectura)=6 AND codi_estacio='${s.code}'` }));
+    });
+    if (fails) arch.built = NOW - 6 * D;
     for (const r of daily) {
       const t = xemaTime(r.data_lectura), hs = xemaDepth(r.valor_lectura, t); if (hs == null) continue;
       const hy = hyearOf(t), d = Math.floor((t - seasonStart(hy)) / D); if (d < 0 || d >= SEASON_LEN) continue;
