@@ -10,6 +10,8 @@
      season-FR.json    the same for the French Alps and Pyrenees (Météo-France daily climate files, 1–2 days behind)
      season-ES.json    the same for the Catalan Pyrenees and Val d'Aran (Meteocat XEMA automatic stations)
      avy-regions.json  simplified EAWS avalanche micro-regions for the Alps, with English names
+     resorts.json/.csv ski resorts of Austria, France, Italy, Spain and Switzerland from Wikipedia's
+                       "List of ski areas and resorts in Europe", with a location for each (rebuilt monthly)
    The cache folder (kept between runs by actions/cache) holds the medians, which take a while to build,
    and the season so far, so a failed source never empties the site. */
 import fs from 'node:fs/promises';
@@ -469,6 +471,105 @@ async function avyRegions() {
   log('EAWS:', a.fc.features.length, 'regions');
 }
 
+/* ================================================================== ski resorts (Wikipedia list, rebuilt every 30 days) */
+const WIKI_PAGE = 'List_of_ski_areas_and_resorts_in_Europe';
+const RES_COUNTRIES = { Austria: 'AT', France: 'FR', Italy: 'IT', Spain: 'ES', Switzerland: 'CH' };
+/* boxes a geocoded result must fall in, by the list's sub-heading (stops "Le Grand Puy" landing in the Massif Central) */
+const RES_BOX = { 'French Alps': [43.6, 5.0, 46.5, 7.8], 'Pyrenees': [42.2, -2.2, 43.4, 3.3], 'Jura Mountains': [46.2, 5.6, 47.6, 7.1],
+  'Vosges': [47.6, 6.6, 48.7, 7.6], 'Massif Central': [44.0, 1.8, 46.6, 4.7], 'Corsica': [41.3, 8.5, 43.1, 9.6], 'Cantabrian Mountains': [42.6, -7.2, 43.4, -3.5] };
+const COUNTRY_BOX = { AT: [46.3, 9.4, 49.1, 17.2], CH: [45.7, 5.9, 47.9, 10.6], FR: [41.3, -5.2, 51.2, 9.7], IT: [36.5, 6.5, 47.2, 18.6], ES: [35.9, -9.4, 43.9, 3.4] };
+/* places the list names without an article and no geocoder finds reliably (approximate, from maps) */
+const RES_FIX = {
+  'FR|Lente': [44.93, 5.35], 'FR|Monchavin': [45.62, 6.81], 'FR|La Grande Terche': [46.24, 6.66], 'FR|Les Haberes': [46.23, 6.45], 'FR|Le Jaillet': [45.87, 6.60],
+  'FR|Sommand': [46.16, 6.61], 'FR|La Tour Charamillon': [46.00, 6.95], "FR|Val d'Ese": [42.03, 9.08], 'FR|Vergio': [42.28, 8.88], 'FR|Châteleu': [47.05, 6.55],
+  'FR|Le Larmont': [46.93, 6.39], 'FR|Monts Jura': [46.30, 6.01], 'FR|Brameloup': [44.60, 2.93], 'FR|Guéry': [45.62, 2.81], 'FR|Domaine du Chioula': [42.77, 1.88],
+  "FR|Espace Cambre d'Aze": [42.48, 2.07], 'FR|Espace nordique du Capcir': [42.62, 2.10], 'FR|Iraty': [43.03, -1.07], 'FR|Issarbe': [43.02, -0.73], 'FR|Le Mourtis': [42.94, 0.66],
+  'FR|Payolle': [42.93, 0.29], "FR|Val d'Azun": [42.95, -0.22], 'FR|Lispach': [48.03, 6.95], 'FR|Plaines-Joux': [45.95, 6.74], 'FR|Praz de Lys': [46.15, 6.58],
+  'FR|La Loge des Gardes': [46.00, 3.77], 'FR|La Chavade Bel Air': [44.70, 4.05], 'FR|Mas de la Barque': [44.35, 3.92], 'FR|Les Trois-Fours': [48.05, 7.00],
+  'FR|Le Fanget': [44.21, 6.38], 'FR|Le Grand Puy': [44.34, 6.38], 'FR|Aiguille': [44.78, 6.88], 'FR|Le Chazelet': [45.05, 6.29], 'FR|Le Barioz': [45.33, 6.03],
+  'IT|Neveazzurra ski resort': [44.25, 7.82], 'IT|Campo Rotondo': [42.02, 13.29], 'IT|San Giacomo': [42.79, 13.45],
+  "ES|Sant Joan de l´Erm": [42.42, 1.29], 'ES|Linza': [42.85, -0.80], 'ES|Pineta': [42.64, 0.10], 'ES|Irati-Abodi': [42.95, -1.12], 'ES|San Isidro': [43.07, -5.37],
+  'ES|Fuentes de Invierno': [43.10, -5.42], 'ES|Valgrande-Pajares': [43.00, -5.77], 'ES|Leitariegos': [43.00, -6.42], 'ES|La Muela de San Juan': [40.42, -1.70],
+  'ES|Puerto de La Ragua': [37.10, -3.03], 'ES|Llanos del Hospital': [42.66, 0.63], 'ES|Oza-Gabardito': [42.78, -0.74], 'ES|Larra-Belagua': [42.96, -0.84],
+  'ES|Virós - Vall Ferrera': [42.52, 1.33], 'CH|Bugnenets-Savagnières': [47.15, 6.98], 'CH|Crêt-du-Puy': [47.06, 6.87], 'CH|Super Saint-Bernard': [45.88, 7.17],
+};
+const inBox = (b, lat, lon) => b && lat >= b[0] && lat <= b[2] && lon >= b[1] && lon <= b[3];
+function parseResortList(wt) {
+  const out = [], seen = new Set(); let country = null, sub = '', dept = '';
+  for (const raw of wt.split('\n')) {
+    const h = /^(={2,4})\s*(.+?)\s*\1\s*$/.exec(raw);
+    if (h) { if (h[1].length === 2) { country = RES_COUNTRIES[h[2]] || null; sub = ''; dept = ''; } else if (h[1].length === 3) { sub = h[2]; dept = ''; } continue; }
+    if (!country) continue;
+    if (raw.startsWith(';')) { dept = raw.slice(1).replace(/\s*\(\d+[AB]?\)\s*$/, '').trim(); continue; }
+    if (!/^\*+/.test(raw)) continue;
+    let t = raw.replace(/^\*+\s*/, '').replace(/<ref[^>]*\/>/g, '').replace(/<ref[^>]*>.*?<\/ref>/g, '').replace(/<!--.*?-->/g, '').replace(/\{\{[^{}]*\}\}/g, '').replace(/&nbsp;/g, ' ');
+    const link = /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/.exec(t);
+    t = t.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/\[https?:\/\/\S+\s+([^\]]*)\]/g, '$1').replace(/'{2,}/g, '').replace(/\s+/g, ' ').trim();
+    const name = t.split(/:|\(| — /)[0].replace(/, the .*$/, '').trim().replace(/[,;.]$/, ''); if (name.length < 2) continue;
+    const key = country + '|' + name.toLowerCase(); if (seen.has(key)) continue; seen.add(key);
+    out.push({ n: name, c: country, r: dept || sub, area: sub, title: link && !/^(File|Image|Category):/i.test(link[1]) ? link[1].trim() : null });
+  }
+  return out;
+}
+async function buildResorts() {
+  log('Resorts: reading the Wikipedia list');
+  const W = 'https://en.wikipedia.org/w/api.php?', WD = 'https://www.wikidata.org/w/api.php?';
+  const wt = (await get(W + new URLSearchParams({ action: 'parse', page: WIKI_PAGE, prop: 'wikitext|revid', format: 'json', formatversion: '2' }))).parse;
+  const list = parseResortList(wt.wikitext);
+  /* linked articles: coordinates and Wikidata item; red links (missing articles) get no link */
+  const titles = [...new Set(list.map(x => x.title).filter(Boolean))], info = {};
+  for (const part of chunk(titles, 50)) {
+    const q = (await get(W + new URLSearchParams({ action: 'query', prop: 'coordinates|pageprops|info', inprop: 'url', ppprop: 'wikibase_item', titles: part.join('|'), redirects: '1', colimit: 'max', format: 'json', formatversion: '2' }))).query;
+    const to = {}; for (const r of [...(q.normalized || []), ...(q.redirects || [])]) to[r.from] = r.to;
+    const pages = {}; for (const p of q.pages || []) pages[p.title] = p;
+    for (const t of part) { let u = to[t] || t; u = to[u] || u; const p = pages[u]; if (p && !p.missing) info[t] = { lat: p.coordinates?.[0]?.lat, lon: p.coordinates?.[0]?.lon, qid: p.pageprops?.wikibase_item, url: p.fullurl }; }
+  }
+  const qids = [...new Set(Object.values(info).map(v => v.qid).filter(Boolean))], wd = {};
+  for (const part of chunk(qids, 50)) {
+    const e = (await get(WD + new URLSearchParams({ action: 'wbgetentities', ids: part.join('|'), props: 'claims', format: 'json' }))).entities || {};
+    for (const [q, x] of Object.entries(e)) { const c = x.claims || {}, v = k => (c[k] || []).map(s => s.mainsnak?.datavalue?.value);
+      const co = v('P625')[0]; wd[q] = { resort: v('P31').some(o => o?.id === 'Q130003'), site: v('P856').find(Boolean) || null, lat: co?.latitude, lon: co?.longitude }; }
+  }
+  let geo = 0;
+  for (const x of list) {
+    const i = x.title ? info[x.title] : null, w = i?.qid ? wd[i.qid] || {} : {};
+    x.wiki = i?.url || null; x.web = w.resort ? w.site : null;
+    const fix = RES_FIX[x.c + '|' + x.n];
+    if (i?.lat != null) { x.lat = i.lat; x.lon = i.lon; x.src = 'wikipedia'; }
+    else if (w.lat != null) { x.lat = w.lat; x.lon = w.lon; x.src = 'wikidata'; }
+    else if (fix) { [x.lat, x.lon] = fix; x.src = 'manual'; }
+    if (fix && x.src !== 'manual' && !inBox(RES_BOX[x.area] || COUNTRY_BOX[x.c], x.lat, x.lon)) { [x.lat, x.lon] = fix; x.src = 'manual'; }
+  }
+  /* the rest: OpenStreetMap (Nominatim, 1 request a second), checked against the area's box */
+  for (const x of list.filter(x => x.lat == null)) {
+    const q = x.n.replace(/\s*\/.*$/, '');
+    for (const query of [q + ', ' + x.r, q]) {
+      await new Promise(r => setTimeout(r, 1100));
+      try {
+        const j = await get('https://nominatim.openstreetmap.org/search?' + new URLSearchParams({ q: query, countrycodes: x.c.toLowerCase(), format: 'json', limit: '3' }), { tries: 2, timeout: 30e3 });
+        const hit = j.find(h => inBox(RES_BOX[x.area] || COUNTRY_BOX[x.c], +h.lat, +h.lon));
+        if (hit) { x.lat = +(+hit.lat).toFixed(5); x.lon = +(+hit.lon).toFixed(5); x.src = 'openstreetmap'; geo++; break; }
+      } catch (e) { log('  geocoding failed:', x.n, e.message); }
+    }
+  }
+  const resorts = list.filter(x => x.lat != null && inBox(COUNTRY_BOX[x.c], x.lat, x.lon))
+    .map(x => ({ n: x.n, c: x.c, r: x.r, lat: Math.round(x.lat * 1e5) / 1e5, lon: Math.round(x.lon * 1e5) / 1e5, wiki: x.wiki, web: x.web, src: x.src }));
+  log('Resorts:', list.length, 'listed,', resorts.length, 'located (' + geo + ' via OpenStreetMap); without a location:', list.filter(x => x.lat == null).map(x => x.n).join(', ') || 'none');
+  return { built: NOW, source: 'https://en.wikipedia.org/wiki/' + WIKI_PAGE + ' (revision ' + wt.revid + '), CC BY-SA 4.0', resorts };
+}
+const csvCell = v => v == null ? '' : /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+async function resortsOut() {
+  const f = path.join(CACHE, 'resorts.json');
+  let r = await readJSON(f);
+  if (!r || NOW - r.built > 30 * D) { try { r = await buildResorts(); await writeJSON(f, r); } catch (e) { log('Resorts FAILED:', e.message); } }
+  if (!r) return;
+  await writeJSON(path.join(OUT, 'resorts.json'), r);
+  const names = { AT: 'Austria', CH: 'Switzerland', FR: 'France', IT: 'Italy', ES: 'Spain' };
+  const rows = [['Resort', 'Country', 'Region', 'Latitude', 'Longitude', 'Location source', 'Website', 'Wikipedia'],
+    ...r.resorts.map(x => [x.n, names[x.c], x.r, x.lat, x.lon, x.src, x.web, x.wiki])];
+  await fs.writeFile(path.join(OUT, 'resorts.csv'), '﻿' + rows.map(a => a.map(csvCell).join(',')).join('\r\n'));
+}
+
 /* ================================================================== main */
 await fs.mkdir(OUT, { recursive: true }); await fs.mkdir(CACHE, { recursive: true });
 const status = {}, parts = [];
@@ -484,6 +585,7 @@ for (const [c, fn] of [['CH', switzerland], ['AT', austria], ['FR', france], ['E
 }
 for (const c of ['CH', 'AT', 'FR', 'ES']) { const s = await readJSON(path.join(OUT, 'season-' + c + '.json')); if (s) await writeJSON(path.join(CACHE, 'season-out-' + c + '.json'), s); }
 try { await avyRegions(); } catch (e) { log('EAWS FAILED:', e.message); const a = await readJSON(path.join(CACHE, 'avy-regions.json')); if (a) await writeJSON(path.join(OUT, 'avy-regions.json'), a); }
+await resortsOut();
 const live = { v: 1, built: NOW, src: status, st: [], h: {}, d: {}, med: {} };
 for (const p of parts) { live.st.push(...p.st); Object.assign(live.h, p.h); Object.assign(live.d, p.d); Object.assign(live.med, p.med); }
 await writeJSON(path.join(OUT, 'live.json'), live);
