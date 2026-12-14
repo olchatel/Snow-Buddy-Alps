@@ -30,7 +30,8 @@ const AVY_SETS = ['AT-02','AT-03','AT-04','AT-05','AT-06','AT-07','AT-08','CH','
 const MF_DATASET = 'https://www.data.gouv.fr/api/1/datasets/donnees-climatologiques-de-base-quotidiennes/';
 const FR_DEPTS = { '74': 'Haute-Savoie', '73': 'Savoie', '38': 'Isère', '05': 'Hautes-Alpes', '04': 'Alpes-de-Haute-Provence', '06': 'Alpes-Maritimes', '26': 'Drôme',
   '64': 'Pyrénées-Atlantiques', '65': 'Hautes-Pyrénées', '31': 'Haute-Garonne', '09': 'Ariège', '66': 'Pyrénées-Orientales', '11': 'Aude' };
-const HEADERS = { 'User-Agent': 'SnowBuddyAlps/0.1 (Buddy Climber; scheduled GitHub Action, a few requests every 2 hours)' };
+/* Wikipedia and OpenStreetMap require a User-Agent that says who is asking and how to reach them */
+const HEADERS = { 'User-Agent': 'SnowBuddyAlps/0.4 (https://olchatel.github.io/Snow-Buddy-Alps/; https://github.com/olchatel/Snow-Buddy-Alps) node-fetch', 'Api-User-Agent': 'SnowBuddyAlps/0.4 (https://github.com/olchatel/Snow-Buddy-Alps)' };
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 /* ------------------------------------------------------------------ helpers */
@@ -39,7 +40,7 @@ async function get(url, { type = 'json', tries = 3, timeout = 120e3 } = {}) {
     const ac = new AbortController(), to = setTimeout(() => ac.abort(), timeout);
     try {
       const r = await fetch(url, { headers: HEADERS, signal: ac.signal });
-      if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + url);
+      if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + url.slice(0, 120) + ' ' + (await r.text().catch(() => '')).slice(0, 160).replace(/\s+/g, ' '));
       return type === 'json' ? await r.json() : await r.text();
     } catch (e) {
       if (i >= tries) throw e;
@@ -278,7 +279,7 @@ async function eachMfRow(url, fn) {             /* streams a .csv.gz (some are 1
     const ac = new AbortController(), to = setTimeout(() => ac.abort(), 900e3);
     try {
       const r = await fetch(url, { headers: HEADERS, signal: ac.signal });
-      if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + url);
+      if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + url.slice(0, 120) + ' ' + (await r.text().catch(() => '')).slice(0, 160).replace(/\s+/g, ' '));
       const rl = readline.createInterface({ input: Readable.fromWeb(r.body).pipe(zlib.createGunzip()), crlfDelay: Infinity });
       let ix = null;
       for await (const line of rl) {
@@ -561,7 +562,7 @@ const csvCell = v => v == null ? '' : /[",\n]/.test(String(v)) ? '"' + String(v)
 async function resortsOut() {
   const f = path.join(CACHE, 'resorts.json');
   let r = await readJSON(f);
-  if (!r || NOW - r.built > 30 * D) { try { r = await buildResorts(); await writeJSON(f, r); } catch (e) { log('Resorts FAILED:', e.message); } }
+  if (!r || NOW - r.built > 30 * D) { try { r = await buildResorts(); await writeJSON(f, r); status.RES = { ok: true, at: NOW }; } catch (e) { log('Resorts FAILED:', e.message); status.RES = { ok: false, at: NOW, err: String(e.message).slice(0, 300) }; } }
   if (!r) return;
   await writeJSON(path.join(OUT, 'resorts.json'), r);
   const names = { AT: 'Austria', CH: 'Switzerland', FR: 'France', IT: 'Italy', ES: 'Spain' };

@@ -663,7 +663,7 @@ let resorts=null,resortsLoading=false;
 const RES_CC={AT:'Austria',CH:'Switzerland',FR:'France',IT:'Italy',ES:'Spain'};
 async function loadResorts(){
   if(resorts||resortsLoading)return;resortsLoading=true;renderTable();
-  try{const j=await getJSON(DATA+'resorts.json?t='+Math.floor(Date.now()/864e5),{timeout:30000});resorts=j.resorts;resorts.forEach((r,i)=>r._i=i)}catch(e){setStatus('Couldn’t load the ski resort list')}
+  try{const j=await getJSON(DATA+'resorts.json?t='+Math.floor(Date.now()/864e5),{timeout:30000});resorts=j.resorts;resorts.forEach((r,i)=>r._i=i)}catch(e){const r=live&&live.src&&live.src.RES;setStatus(r&&!r.ok?'The ski resort list couldn’t be built on the last run; it will retry on the next one':'The ski resort list isn’t ready yet: it is built on the next data run')}
   resortsLoading=false;renderAll();
 }
 function kmTo(a,b,c,d){const r=Math.PI/180,x=(d-b)*r*Math.cos((a+c)/2*r),y=(c-a)*r;return 6371*Math.hypot(x,y)}
