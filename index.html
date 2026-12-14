@@ -118,8 +118,9 @@ main:not(.noside) #sideBtn svg{transform:rotate(180deg)}
 /* bubbles */
 .bub{position:absolute;transform:translate(-50%,-50%);border-radius:50%;display:flex;align-items:center;justify-content:center;font:700 11.5px/1 "Roboto Condensed",Roboto,sans-serif;border:1px solid rgba(0,0,0,.35);box-shadow:0 1px 2px rgba(0,0,0,.35);cursor:pointer;white-space:nowrap}
 .bub.old{opacity:.45}
-.rst{position:absolute;transform:translate(-50%,-50%) rotate(45deg);width:10px;height:10px;background:#263238;border:1.5px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.45);cursor:pointer}
-.rst-l{display:inline-block;width:9px;height:9px;background:#263238;border:1.5px solid #fff;transform:rotate(45deg);box-shadow:0 0 0 1px #999;margin:0 3px}
+.rsrt{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:7px;border:2px solid #fff;background:#37474F;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.45);cursor:pointer}
+.rsrt svg{width:15px;height:15px}
+.rsrt-l{display:inline-flex;vertical-align:middle;width:18px;height:18px;border-radius:5px;background:#37474F;align-items:center;justify-content:center;box-shadow:0 0 0 1px #999;margin:0 3px}.rsrt-l svg{width:12px;height:12px}
 .cam{position:absolute;transform:translate(-50%,-50%);width:26px;height:26px;border-radius:50%;background:#263238;border:2px solid #fff;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer}
 .cam svg{width:14px;height:14px}
 .leaflet-tooltip{font:13px Roboto,sans-serif}
@@ -679,9 +680,10 @@ function resortRows(){
 }
 const resSnap=r=>r.near?(SN.get(r.near)||snap(byId[r.near],S.days)):null;
 const kmTxt=d=>d==null?'—':M()?(d<10?d.toFixed(1):Math.round(d))+' km':(d*.621<10?(d*.621).toFixed(1):Math.round(d*.621))+' mi';
+const RES_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20l6-10 4 6 2-3 6 7z" fill="#fff" stroke="none"/><path d="M4 4l16 6"/><path d="M11 7v4"/></svg>';
 function renderCams(){
   camG.clearLayers();if(!resOn()||!resorts)return;
-  for(const r of resortRows()){const m=L.marker([r.lat,r.lon],{icon:L.divIcon({className:'',html:'<div class="rst"></div>',iconSize:[0,0]}),keyboard:false,zIndexOffset:-1000});
+  for(const r of resortRows()){const m=L.marker([r.lat,r.lon],{icon:L.divIcon({className:'',html:'<div class="rsrt">'+RES_SVG+'</div>',iconSize:[0,0]}),keyboard:false,zIndexOffset:-1000});
     m.bindTooltip(()=>esc(r.n),{direction:'top',offset:[0,-7]});m.on('click',()=>showResort(r._i));camG.addLayer(m)}
 }
 function showResort(i){
@@ -723,7 +725,7 @@ async function renderLegend(){
   if(S.tab==='new'){h+=`<div class="lt">New snow (${u})</div>`+snowLegRows();
     if(S.avy)h+=`<div class="lt">Avy danger</div>`+(avyLoading?'<div class="note">Loading avalanche bulletins…</div>':avyErr?`<div class="note" style="color:var(--err)">${esc(avyErr)}</div>`:legRows(AVY_SCALE,'sq'))}
   if(S.tab==='fc')h+=`<div class="lt">Forecast snow (${u})</div>`+snowLegRows();
-  if(resOn())h+=`<div class="lt">Ski resorts</div><div class="lr"><span class="rst-l"></span>Resort (click for the nearest station)</div>`;
+  if(resOn())h+=`<div class="lt">Ski resorts</div><div class="lr"><span class="rsrt-l">${RES_SVG}</span>Resort (click for the nearest station)</div>`;
   if(radarOn())h+=`<div class="lt">Radar</div><div class="note">Precipitation over the last 2 hours: light to dark blue as it gets heavier, snow in paler tones. Sharp up to a regional view, blurry when zoomed in.</div>`;
   if(S.tab==='pack'){const f=S.stField;
     h+=`<div class="lt">Stations: ${({depth:'snow depth',pct:'% of median depth',temp:'temperature',wind:'wind'})[f]}</div>`+legRows(
