@@ -187,6 +187,13 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--surf2)}
 .keys{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin-top:4px}
 .keys i{display:inline-block;width:16px;height:0;border-top:2.5px solid;vertical-align:middle;margin-right:4px}
 .links{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#wn{position:fixed;inset:0;z-index:3000;background:rgba(10,20,30,.45);display:flex;align-items:center;justify-content:center;padding:16px}
+#wn[hidden]{display:none}
+#wn .card{width:min(440px,100%);padding:20px 22px 18px;position:relative}
+#wn h3{margin:0 0 2px;font-size:20px}
+#wn .sub{color:var(--mute);font-size:14px}
+#wn ul{margin:10px 0 16px;padding-left:20px}#wn li{margin:4px 0}
+#wn .links{justify-content:flex-end;margin-top:0}
 .center{display:flex;justify-content:center;padding:40px;color:var(--mute)}
 @media (max-width:1000px){
  /* stacked: the map fills the screen; an open station list takes the lower part */
@@ -249,6 +256,8 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--surf2)}
   </aside>
 </main>
 <section id="page"></section>
+<div id="wn" hidden role="dialog" aria-modal="true" aria-labelledby="wnT"><div class="card"><h3 id="wnT"></h3><div class="sub" id="wnD"></div><ul id="wnL"></ul>
+  <div class="links"><a class="btn" id="wnMore" href="whats-new.html" target="_blank" rel="noopener">See what’s new</a><button class="btn pri" id="wnOk">Got it</button></div></div></div>
 <div class="drawer" id="detail" hidden>
   <div class="dh"><h3 id="dname"></h3><div class="sub" id="dmeta"></div>
     <button id="fav" aria-label="Add favorite"></button><button class="x" id="dclose" aria-label="Close">×</button></div>
@@ -296,9 +305,17 @@ const RFILT=Object.fromEntries(REGIONS.map(r=>[r[0],r[2]]));
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
+/* Version: raise the minor number (0.5 → 0.6) for a release with new features, the last number (0.5 → 0.5.1) for fixes only.
+   Each release: update APP_VERSION and WHATS_NEW here, add it at the top of whats-new.html, and set VERSION in sw.js to match. */
+const APP_VERSION='0.5';
+const WHATS_NEW={date:'December 23, 2026',items:[
+  'What’s new: this note appears once after each update, and the full list of changes is one click away (also in About).',
+  'Live French stations: Météo-France’s automatic stations get hourly snow depth, temperature and wind, and the days the daily files haven’t published yet. This switches on as soon as Météo-France’s live feed answers.',
+  'Ski resorts now use the same mountain-and-lift icon as Snow Buddy.']};
 const DEF={tab:'pack',region:'*',days:2,fcDays:3,metric:true,base:'topo',stOn:true,stField:'depth',minE:0,
   avy:false,favs:{},view:null,inview:false,sort:{},legend:true};
 const SKEY='sba1';     /* its own settings key: Snow Buddy and Snow Buddy Alps can share a github.io address */
+const HAD_PREFS=store.get(SKEY,null)!=null; /* used the app before this load */
 const S=Object.assign(JSON.parse(JSON.stringify(DEF)),store.get(SKEY,{}));
 if(!RNAME[S.region])S.region='*';
 const save=()=>store.set(SKEY,S);
@@ -869,7 +886,7 @@ function renderPage(){
      <td>${sn?.pct!=null?sn.pct+'%':'—'}</td><td class="${(sn?.temp??0)>32?'warm':''}">${sn?tmp(sn.temp):'—'}</td></tr>`).join('')}</tbody></table></div></div>`;
   p.querySelector('tbody').onclick=e=>{const tr=e.target.closest('tr[data-id]');if(tr)openDetail(tr.dataset.id)};
 }
-const ABOUT=`<div class="pg about"><h2>Snow Buddy Alps</h2><p class="sub">Web version 0.4 (limited release) · Buddy Climber</p>
+const ABOUT=`<div class="pg about"><h2>Snow Buddy Alps</h2><p class="sub">Web version ${APP_VERSION} (limited release) · Buddy Climber · <a href="whats-new.html" target="_blank" rel="noopener">What’s new</a></p>
 <p>Snow depth, new snow and snowpack from Swiss, Austrian, French and Catalan snow stations, 7-day model snow forecasts and today’s avalanche danger across the Alps and Pyrenees, for ski tourers, climbers and anyone heading into the mountains.</p>
 <h3>Data sources</h3><ul>
 <li>Switzerland and Liechtenstein: WSL Institute for Snow and Avalanche Research SLF: automatic IMIS snow stations (half-hourly) and observer study plots (daily), through the SLF Measurement API and the SLF data archive. Data under the SLF Data Service terms of use.</li>
@@ -1079,6 +1096,17 @@ const hh=()=>document.documentElement.style.setProperty('--hh',$('hdr').offsetHe
 try{initMap();L.DomEvent.disableClickPropagation($('credits'));L.DomEvent.disableScrollPropagation($('credits'))}catch(e){$('mapwrap').innerHTML='<p class="empty">The map library could not load. Check your internet connection and reload.</p>'}
 setTab(S.tab);
 if(!['pack','new','fc'].includes(S.tab))loadRegion();
+/* one-time "What's new" after an update: people who used an earlier version (they have saved settings) see it once */
+{const seen=store.get('sba-ver',null);
+ const done=()=>{store.set('sba-ver',APP_VERSION);$('wn').hidden=true};
+ if(seen!==APP_VERSION&&(seen!=null||HAD_PREFS)){
+   $('wnT').textContent='Snow Buddy Alps updated to '+APP_VERSION;$('wnD').textContent=WHATS_NEW.date;
+   $('wnL').innerHTML=WHATS_NEW.items.map(t=>`<li>${esc(t)}</li>`).join('');
+   $('wn').hidden=false;$('wnOk').focus();
+   $('wnOk').onclick=done;$('wnMore').addEventListener('click',done);
+   $('wn').onclick=e=>{if(e.target.id==='wn')done()};
+   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('wn').hidden)done()});
+ }else store.set('sba-ver',APP_VERSION);}
 /* installable app: the service worker only runs on the hosted (https) copy */
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 }

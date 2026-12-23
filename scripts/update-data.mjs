@@ -306,19 +306,30 @@ function mfName(raw) {
 const MF_TOKEN = 'https://portail-api.meteofrance.fr/token';
 const MF_OBS = 'https://public-api.meteofrance.fr/public/DPPaquetObs/v1/paquet/horaire?format=json&id-departement=';
 let mfObsStatus = null;
-async function mfToken(appId) {
-  const r = await fetch(MF_TOKEN, { method: 'POST', headers: { ...HEADERS, Authorization: 'Basic ' + appId, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials', signal: AbortSignal.timeout(60e3) });
-  if (!r.ok) throw new Error('token HTTP ' + r.status + ' ' + (await r.text().catch(() => '')).slice(0, 160).replace(/\s+/g, ' '));
-  const j = await r.json(); if (!j.access_token) throw new Error('token: no access_token in the answer'); return j.access_token;
+/* reads an answer as JSON; an HTML page (login, firewall or error page) becomes a clear error naming the step */
+async function mfJSON(r, step) {
+  const txt = await r.text().catch(() => '');
+  try { if (!r.ok) throw 0; return txt.trim() ? JSON.parse(txt) : []; } catch (_) {
+    const title = (/<title[^>]*>([^<]*)/i.exec(txt) || [])[1];
+    const e = new Error(step + ': HTTP ' + r.status + ' ' + (r.headers.get('content-type') || '').split(';')[0] + ' ' + (title ? 'page "' + title.trim().slice(0, 80) + '"' : txt.slice(0, 120).replace(/\s+/g, ' ')) + (r.redirected ? ' (redirected to ' + r.url.slice(0, 80) + ')' : ''));
+    e.status = r.status; e.html = /<html|<!doctype/i.test(txt); throw e;
+  }
 }
-async function mfObsGet(url, tok) {
+async function mfToken(appId) {
+  const req = h => fetch(MF_TOKEN, { method: 'POST', redirect: 'manual', headers: { ...h, Authorization: 'Basic ' + appId, 'Content-Type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: 'grant_type=client_credentials', signal: AbortSignal.timeout(60e3) });
+  let j;
+  try { j = await mfJSON(await req(HEADERS), 'token'); }
+  catch (e) { if (!e.html && e.status !== 0 && !(e.status >= 300 && e.status < 400)) throw e; j = await mfJSON(await req({}), 'token (plain headers)'); }
+  if (!j.access_token) throw new Error('token: no access_token in the answer'); return j.access_token;
+}
+async function mfObsGet(url, tok, dep) {
+  let plain = false;
   for (let i = 1; ; i++) {
     try {
-      const r = await fetch(url, { headers: { ...HEADERS, Authorization: 'Bearer ' + tok, accept: 'application/json' }, signal: AbortSignal.timeout(90e3) });
+      const r = await fetch(url, { headers: { ...(plain ? {} : HEADERS), Authorization: 'Bearer ' + tok, accept: 'application/json' }, signal: AbortSignal.timeout(90e3) });
       if (r.status === 204) return [];
-      if (!r.ok) { const e = new Error('HTTP ' + r.status + ' ' + (await r.text().catch(() => '')).slice(0, 160).replace(/\s+/g, ' ')); e.status = r.status; throw e; }
-      const j = await r.json(); return Array.isArray(j) ? j : (Object.values(j || {}).find(Array.isArray) || []);
-    } catch (e) { if (i >= 3 || e.status === 401 || e.status === 403 || e.status === 404) throw e; await new Promise(r => setTimeout(r, 5000 * i)); }
+      const j = await mfJSON(r, 'obs ' + dep); return Array.isArray(j) ? j : (Object.values(j || {}).find(Array.isArray) || []);
+    } catch (e) { if (e.html) plain = true; if (i >= 3 || e.status === 401 || e.status === 403 || e.status === 404) throw e; await new Promise(r => setTimeout(r, 5000 * i)); }
   }
 }
 const mfId = v => String(v ?? '').replace(/\D/g, '').padStart(8, '0');
@@ -332,7 +343,7 @@ async function mfLive() {
   let rows = 0, fails = 0, lastErr = '';
   for (const dep of Object.keys(FR_DEPTS)) {          /* one at a time, well inside the free plan's per-minute limit */
     try {
-      for (const x of await mfObsGet(MF_OBS + dep, tok)) {
+      for (const x of await mfObsGet(MF_OBS + dep, tok, dep)) {
         const t = Date.parse(x.validity_time || x.reference_time); if (!isFinite(t)) continue;
         (got['FR:' + mfId(x.geo_id_insee)] ||= {})[t] = { hs: mfSnow(x.sss), ta: mfTemp(x.t), vw: num(x.ff), dw: num(x.dd) }; rows++;
       }
@@ -389,7 +400,7 @@ async function france() {
     await writeJSON(path.join(CACHE, 'archive-FR.json'), arch);
   }
   /* live hourly readings for stations with automatic sensors; they also fill the days the daily files don't have yet */
-  let obs = null; try { obs = await mfLive(); } catch (e) { mfObsStatus = { ok: false, at: null, err: String(e.message).slice(0, 200) }; log('FR live obs FAILED:', e.message); }
+  let obs = null; try { obs = await mfLive(); } catch (e) { mfObsStatus = { ok: false, at: NOW, err: String(e.message).slice(0, 300) }; log('FR live obs FAILED:', e.message); }
   const h = {};
   if (obs) for (const s of st) {
     const o = obs[s.id]; if (!o) continue;
