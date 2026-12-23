@@ -360,7 +360,7 @@ function setBusy(d){busy+=d;$('prog').classList.toggle('busy',busy>0)}
    app's internal inches, °F and mph, so the Snow Buddy maths and colours work unchanged. */
 let stations=[],allStations=[],byId={},series={},med={},loadedRegion=null,updatedAt=null,loading=false,live=null,liveAt=0;
 const isCA=()=>false;
-const NETS={IMIS:'SLF automatic station (IMIS)',SLF:'SLF observer study plot',TAWES:'GeoSphere Austria station',MF:'Météo-France station, daily',XEMA:'Meteocat automatic station (XEMA)'};
+const NETS={IMIS:'SLF automatic station (IMIS)',SLF:'SLF observer study plot',TAWES:'GeoSphere Austria station',MF:'Météo-France station, daily',MFH:'Météo-France automatic station',XEMA:'Meteocat automatic station (XEMA)'};
 const SRC={model:'SLF SNOWPACK model',measured:'measured',depth:'from depth sensor'};
 /* times: the app works in Alpine wall-clock time (Europe/Zurich), held as if it were UTC */
 const ZF=new Intl.DateTimeFormat('en-US',{timeZone:'Europe/Zurich',hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -874,7 +874,7 @@ const ABOUT=`<div class="pg about"><h2>Snow Buddy Alps</h2><p class="sub">Web ve
 <h3>Data sources</h3><ul>
 <li>Switzerland and Liechtenstein: WSL Institute for Snow and Avalanche Research SLF: automatic IMIS snow stations (half-hourly) and observer study plots (daily), through the SLF Measurement API and the SLF data archive. Data under the SLF Data Service terms of use.</li>
 <li>Austria: GeoSphere Austria (TAWES stations, 10-minute snow depth, temperature and wind; daily climate stations for the season, manual new snow and the medians), through the GeoSphere Data Hub (CC BY 4.0).</li>
-<li>France (Alps and Pyrenees): Météo-France daily climate data (Nivôse high-mountain stations, ski-area snow sites and climate stations), from data.gouv.fr under the Licence Ouverte 2.0. These files are published once a day and run 1–2 days behind.</li>
+<li>France (Alps and Pyrenees): Météo-France daily climate data (Nivôse high-mountain stations, ski-area snow sites and climate stations), from data.gouv.fr under the Licence Ouverte 2.0. These files are published once a day and run 1–2 days behind. Stations with automatic sensors also get hourly readings from Météo-France’s observation API (Package Observations).</li>
 <li>Spain (Catalan Pyrenees and Val d’Aran): Servei Meteorològic de Catalunya (Meteocat) automatic stations (XEMA), half-hourly snow depth, temperature and wind, from the Generalitat de Catalunya open data portal.</li>
 <li>Medians: the median snow depth for each date over the last 30 complete seasons, computed from the SLF, GeoSphere, Météo-France and Meteocat archives; stations with fewer than 10 seasons have none.</li>
 <li>Forecasts: weather models via Open-Meteo.com (CC BY 4.0), with Open-Meteo’s best model for each point, adjusted to the station’s elevation.</li>
@@ -1003,7 +1003,7 @@ function historyHtml(h,s){
    ${h.hnCum.some(v=>v!=null)?`<div class="cc"><h5 id="hNewT">New snow, season total</h5><div class="fig" id="hNew"></div></div>`:''}
    ${h.temp.some(v=>v!=null)?`<div class="cc"><h5>Daily mean temperature</h5><div class="fig" id="hTmp"></div><div class="keys"><span><i style="border-color:#F57C00"></i>Daily mean</span><span><i style="border-color:#E53935;border-top-style:dashed"></i>Freezing</span></div></div>`:''}
    <p class="note">Season since Oct 1. ${h.nm?`Median of ${h.nm[0]} seasons (${yr(h.nm[1])} to ${yr(h.nm[2])}).`:'No median: the station has fewer than 10 seasons of records.'}
-   ${s.c==='ES'?'Daily values: the Meteocat station’s 06:00 UTC reading; records since 2009.':s.c==='FR'?'Daily values from Météo-France climate data, published 1–2 days late.':s.c==='AT'?'Daily values come from the GeoSphere climate station at the same site.':s.net==='IMIS'?'Daily values from SLF; new snow modelled by SNOWPACK.':'Daily values measured by SLF observers.'}</p>`;
+   ${s.c==='ES'?'Daily values: the Meteocat station’s 06:00 UTC reading; records since 2009.':s.c==='FR'?(s.net==='MFH'?'Daily values from Météo-France climate data; the last days, not yet published there, are the station’s live 06:00 UTC reading.':'Daily values from Météo-France climate data, published 1–2 days late.'):s.c==='AT'?'Daily values come from the GeoSphere climate station at the same site.':s.net==='IMIS'?'Daily values from SLF; new snow modelled by SNOWPACK.':'Daily values measured by SLF observers.'}</p>`;
 }
 function drawHistory(h){
   document.querySelectorAll('#dbody .chip[data-g="hr"]').forEach(b=>{b.setAttribute('aria-pressed',+b.dataset.v===histDays);b.onclick=()=>{histDays=+b.dataset.v;drawHistory(h)}});

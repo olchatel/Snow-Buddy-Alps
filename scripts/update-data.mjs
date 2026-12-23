@@ -300,6 +300,55 @@ function mfName(raw) {
   n = n.replace(/\b([dDlL]) (?=[AEIOUYÉÈaeiouy])/gi, "$1'").replace(/\b([dDlL])'(\p{L})/gu, (m, x, y) => x.toLowerCase() + "'" + y.toUpperCase()).replace(/_(\w+)$/, ' ($1)');
   return n + (niv ? ' Nivôse' : '') + (ski ? ' (ski area)' : '');
 }
+/* Météo-France live observations (API Package Observations, DPPaquetObs): hourly readings for the last 24 hours,
+   one request per département. Needs the MF_APPLICATION_ID secret (base64 client_id:client_secret from the portal);
+   without it France stays on the daily files. Readings are kept in the cache for 7 days. */
+const MF_TOKEN = 'https://portail-api.meteofrance.fr/token';
+const MF_OBS = 'https://public-api.meteofrance.fr/public/DPPaquetObs/v1/paquet/horaire?format=json&id-departement=';
+let mfObsStatus = null;
+async function mfToken(appId) {
+  const r = await fetch(MF_TOKEN, { method: 'POST', headers: { ...HEADERS, Authorization: 'Basic ' + appId, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials', signal: AbortSignal.timeout(60e3) });
+  if (!r.ok) throw new Error('token HTTP ' + r.status + ' ' + (await r.text().catch(() => '')).slice(0, 160).replace(/\s+/g, ' '));
+  const j = await r.json(); if (!j.access_token) throw new Error('token: no access_token in the answer'); return j.access_token;
+}
+async function mfObsGet(url, tok) {
+  for (let i = 1; ; i++) {
+    try {
+      const r = await fetch(url, { headers: { ...HEADERS, Authorization: 'Bearer ' + tok, accept: 'application/json' }, signal: AbortSignal.timeout(90e3) });
+      if (r.status === 204) return [];
+      if (!r.ok) { const e = new Error('HTTP ' + r.status + ' ' + (await r.text().catch(() => '')).slice(0, 160).replace(/\s+/g, ' ')); e.status = r.status; throw e; }
+      const j = await r.json(); return Array.isArray(j) ? j : (Object.values(j || {}).find(Array.isArray) || []);
+    } catch (e) { if (i >= 3 || e.status === 401 || e.status === 403 || e.status === 404) throw e; await new Promise(r => setTimeout(r, 5000 * i)); }
+  }
+}
+const mfId = v => String(v ?? '').replace(/\D/g, '').padStart(8, '0');
+const mfSnow = v => { const x = num(v); return x == null ? null : okDepth(r1(x > 20 ? x : x * 100)); };    /* sss is in metres */
+const mfTemp = v => { const x = num(v); return x == null ? null : r1(x > 150 ? x - 273.15 : x); };        /* t is in kelvin */
+async function mfLive() {
+  const appId = (process.env.MF_APPLICATION_ID || '').trim();
+  if (!appId) { mfObsStatus = { ok: false, at: null, err: 'MF_APPLICATION_ID secret not set' }; return null; }
+  const tok = await mfToken(appId);
+  const f = path.join(CACHE, 'mf-obs.json'), old = await readJSON(f, {}), keep = NOW - 7 * D - 2 * H, got = {};
+  let rows = 0, fails = 0, lastErr = '';
+  for (const dep of Object.keys(FR_DEPTS)) {          /* one at a time, well inside the free plan's per-minute limit */
+    try {
+      for (const x of await mfObsGet(MF_OBS + dep, tok)) {
+        const t = Date.parse(x.validity_time || x.reference_time); if (!isFinite(t)) continue;
+        (got['FR:' + mfId(x.geo_id_insee)] ||= {})[t] = { hs: mfSnow(x.sss), ta: mfTemp(x.t), vw: num(x.ff), dw: num(x.dd) }; rows++;
+      }
+    } catch (e) { fails++; lastErr = e.message; log('  MF obs ' + dep + ' failed:', e.message); if (e.status === 401 || e.status === 403) break; }
+  }
+  if (!rows) throw new Error(lastErr || 'no rows returned');
+  const all = {};
+  for (const id of new Set([...Object.keys(old), ...Object.keys(got)])) {
+    const o = { ...(old[id] || {}), ...(got[id] || {}) }; for (const t in o) if (+t < keep) delete o[t];
+    if (Object.keys(o).length) all[id] = o;
+  }
+  await writeJSON(f, all);
+  mfObsStatus = { ok: !fails, at: NOW, n: Object.keys(got).length, rows, ...(fails ? { err: fails + ' département(s) failed: ' + lastErr.slice(0, 120) } : {}) };
+  log('FR: live hourly readings from', Object.keys(got).length, 'stations,', rows, 'rows');
+  return all;
+}
 async function france() {
   log('FR: Météo-France daily climate files');
   const files = await mfFiles();
@@ -339,8 +388,19 @@ async function france() {
     if (f2) arch.built = NOW - 6 * D;
     await writeJSON(path.join(CACHE, 'archive-FR.json'), arch);
   }
+  /* live hourly readings for stations with automatic sensors; they also fill the days the daily files don't have yet */
+  let obs = null; try { obs = await mfLive(); } catch (e) { mfObsStatus = { ok: false, at: null, err: String(e.message).slice(0, 200) }; log('FR live obs FAILED:', e.message); }
+  const h = {};
+  if (obs) for (const s of st) {
+    const o = obs[s.id]; if (!o) continue;
+    const pts = Object.entries(o).map(([t, v]) => ({ t: +t, ...v })); if (!pts.some(p => p.hs != null)) continue;
+    const hr = hourly(pts, ['hs', 'ta', 'vw', 'dw']); if (!hr) continue;
+    h[s.id] = { t0: hr.t0, hs: hr.hs.map(r1), ta: hr.ta.map(r1), vw: hr.vw.map(r1), dw: hr.dw.map(r0) }; s.net = 'MFH';
+    const z = season.st[s.id] || (season.st[s.id] = emptySeason());      /* NEIGETOT06 is the 06:00 UTC depth: use the same hour */
+    for (const p of pts) { if (p.hs == null || new Date(p.t).getUTCHours() !== 6) continue; const d = dayIdx(dateOf(p.t)); if (d >= 0 && d <= TODAY && z.hs[d] == null) z.hs[d] = p.hs; }
+  }
   const d = {}; for (const s of st) if (season.st[s.id]) d[s.id] = lastDays(season.st[s.id], 8);
-  return finish('FR', st, {}, d, season, arch.normals);
+  return finish('FR', st, h, d, season, arch.normals);
 }
 
 /* ================================================================== Spain: Catalan Pyrenees + Val d'Aran (Meteocat XEMA)
@@ -584,6 +644,7 @@ for (const [c, fn] of [['CH', switzerland], ['AT', austria], ['FR', france], ['E
     else status[c] = { ok: false, at: null, err: String(e.message).slice(0, 200) };
   }
 }
+if (mfObsStatus) status.MFO = mfObsStatus;
 for (const c of ['CH', 'AT', 'FR', 'ES']) { const s = await readJSON(path.join(OUT, 'season-' + c + '.json')); if (s) await writeJSON(path.join(CACHE, 'season-out-' + c + '.json'), s); }
 try { await avyRegions(); } catch (e) { log('EAWS FAILED:', e.message); const a = await readJSON(path.join(CACHE, 'avy-regions.json')); if (a) await writeJSON(path.join(OUT, 'avy-regions.json'), a); }
 await resortsOut();
