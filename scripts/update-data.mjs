@@ -322,11 +322,11 @@ async function mfToken(appId) {
   catch (e) { if (!e.html && e.status !== 0 && !(e.status >= 300 && e.status < 400)) throw e; j = await mfJSON(await req({}), 'token (plain headers)'); }
   if (!j.access_token) throw new Error('token: no access_token in the answer'); return j.access_token;
 }
-async function mfObsGet(url, tok, dep) {
+async function mfObsGet(url, auth, dep) {
   let plain = false;
   for (let i = 1; ; i++) {
     try {
-      const r = await fetch(url, { headers: { ...(plain ? {} : HEADERS), Authorization: 'Bearer ' + tok, accept: 'application/json' }, signal: AbortSignal.timeout(90e3) });
+      const r = await fetch(url, { headers: { ...(plain ? {} : HEADERS), ...auth, accept: 'application/json' }, signal: AbortSignal.timeout(90e3) });
       if (r.status === 204) return [];
       const j = await mfJSON(r, 'obs ' + dep); return Array.isArray(j) ? j : (Object.values(j || {}).find(Array.isArray) || []);
     } catch (e) { if (e.html) plain = true; if (i >= 3 || e.status === 401 || e.status === 403 || e.status === 404) throw e; await new Promise(r => setTimeout(r, 5000 * i)); }
@@ -336,14 +336,16 @@ const mfId = v => String(v ?? '').replace(/\D/g, '').padStart(8, '0');
 const mfSnow = v => { const x = num(v); return x == null ? null : okDepth(r1(x > 20 ? x : x * 100)); };    /* sss is in metres */
 const mfTemp = v => { const x = num(v); return x == null ? null : r1(x > 150 ? x - 273.15 : x); };        /* t is in kelvin */
 async function mfLive() {
-  const appId = (process.env.MF_APPLICATION_ID || '').trim();
-  if (!appId) { mfObsStatus = { ok: false, at: null, err: 'MF_APPLICATION_ID secret not set' }; return null; }
-  const tok = await mfToken(appId);
+  /* an API key (MF_API_KEY) goes straight to the data server; the Application ID needs the sign-in server first */
+  const clean = v => String(v || '').trim().replace(/^["']|["']$/g, '').replace(/^(Basic|Bearer)\s+/i, '').trim();
+  const key = clean(process.env.MF_API_KEY), appId = clean(process.env.MF_APPLICATION_ID);
+  if (!key && !appId) { mfObsStatus = { ok: false, at: null, err: 'no MF_API_KEY or MF_APPLICATION_ID secret' }; return null; }
+  const auth = key ? { apikey: key } : { Authorization: 'Bearer ' + await mfToken(appId) };
   const f = path.join(CACHE, 'mf-obs.json'), old = await readJSON(f, {}), keep = NOW - 7 * D - 2 * H, got = {};
   let rows = 0, fails = 0, lastErr = '';
   for (const dep of Object.keys(FR_DEPTS)) {          /* one at a time, well inside the free plan's per-minute limit */
     try {
-      for (const x of await mfObsGet(MF_OBS + dep, tok, dep)) {
+      for (const x of await mfObsGet(MF_OBS + dep, auth, dep)) {
         const t = Date.parse(x.validity_time || x.reference_time); if (!isFinite(t)) continue;
         (got['FR:' + mfId(x.geo_id_insee)] ||= {})[t] = { hs: mfSnow(x.sss), ta: mfTemp(x.t), vw: num(x.ff), dw: num(x.dd) }; rows++;
       }
@@ -356,7 +358,7 @@ async function mfLive() {
     if (Object.keys(o).length) all[id] = o;
   }
   await writeJSON(f, all);
-  mfObsStatus = { ok: !fails, at: NOW, n: Object.keys(got).length, rows, ...(fails ? { err: fails + ' département(s) failed: ' + lastErr.slice(0, 120) } : {}) };
+  mfObsStatus = { ok: !fails, at: NOW, via: key ? 'api key' : 'application id', n: Object.keys(got).length, rows, ...(fails ? { err: fails + ' département(s) failed: ' + lastErr.slice(0, 120) } : {}) };
   log('FR: live hourly readings from', Object.keys(got).length, 'stations,', rows, 'rows');
   return all;
 }
