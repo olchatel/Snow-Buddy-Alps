@@ -355,7 +355,7 @@ async function mfLive() {
   let rows = 0, fails = 0, lastErr = '';
   for (const dep of Object.keys(FR_DEPTS)) {          /* one at a time, well inside the free plan's per-minute limit */
     try {
-      for (const x of await mfObsGet(MF_OBS + dep, auth, dep)) {
+      for (const x of await mfObsGet(MF_OBS + String(+dep), auth, dep)   /* v2 wants 9, not 09 */) {
         const t = Date.parse(x.validity_time || x.reference_time); if (!isFinite(t)) continue;
         (got['FR:' + mfId(x.geo_id_insee)] ||= {})[t] = { hs: mfSnow(x.sss), ta: mfTemp(x.t), vw: num(x.ff), dw: num(x.dd) }; rows++;
       }
