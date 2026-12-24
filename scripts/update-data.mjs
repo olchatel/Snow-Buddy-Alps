@@ -306,7 +306,7 @@ function mfName(raw) {
    without it France stays on the daily files. Readings are kept in the cache for 7 days. */
 const MF_TOKEN = 'https://portail-api.meteofrance.fr/token';
 const MF_OBS = 'https://public-api.meteofrance.fr/public/DPPaquetObs/v2/paquet/horaire?format=json&id-departement=';
-let mfObsStatus = null;
+let mfObsStatus = null, mfAuth = null;
 /* Météo-France's firewall answers some HTTP clients with a "Request Rejected" page, so these requests go through curl,
    exactly as in Météo-France's own examples. The secret goes to curl on stdin, never on its command line. */
 function mfCurl(url, { method = 'GET', auth, body } = {}) {
@@ -350,7 +350,7 @@ async function mfLive() {
   const clean = v => String(v || '').trim().replace(/^["']|["']$/g, '').replace(/^(Basic|Bearer|apikey:?)\s+/i, '').trim();
   const key = clean(process.env.MF_API_KEY), appId = clean(process.env.MF_APPLICATION_ID);
   if (!key && !appId) { mfObsStatus = { ok: false, at: null, err: 'no MF_API_KEY or MF_APPLICATION_ID secret' }; return null; }
-  const auth = key ? 'apikey: ' + key : 'Authorization: Bearer ' + await mfToken(appId);
+  const auth = mfAuth = key ? 'apikey: ' + key : 'Authorization: Bearer ' + await mfToken(appId);
   const f = path.join(CACHE, 'mf-obs.json'), old = await readJSON(f, {}), keep = NOW - 7 * D - 2 * H, got = {};
   let rows = 0, fails = 0, lastErr = '';
   for (const dep of Object.keys(FR_DEPTS)) {          /* one at a time, well inside the free plan's per-minute limit */
@@ -372,16 +372,36 @@ async function mfLive() {
   log('FR: live hourly readings from', Object.keys(got).length, 'stations,', rows, 'rows');
   return all;
 }
+/* Météo-France's list of observation stations (names, elevations), for live stations the daily files don't name; kept 7 days */
+async function mfStationList() {
+  const f = path.join(CACHE, 'mf-stations.json'); let c = await readJSON(f);
+  if (c && NOW - c.at < 7 * D) return c.st;
+  const r = await mfCurl('https://public-api.meteofrance.fr/public/DPPaquetObs/v2/liste-stations?format=json', { auth: mfAuth });
+  if (r.status < 200 || r.status > 299) throw new Error('station list: HTTP ' + r.status);
+  let rows; try { rows = JSON.parse(r.text); } catch (_) {                       /* or CSV with ; */
+    const lines = r.text.trim().split(/\r?\n/), hd = lines.shift().split(';');
+    rows = lines.map(l => Object.fromEntries(l.split(';').map((v, i) => [hd[i], v])));
+  }
+  if (!Array.isArray(rows)) rows = Object.values(rows || {}).find(Array.isArray) || [];
+  const pick = (o, re) => { for (const k in o) if (re.test(k)) return o[k]; return null; }, st = {};
+  for (const o of rows) {
+    const id = pick(o, /^(id_?station|geo_id_insee|id)$/i); if (!id) continue;
+    st['FR:' + mfId(id)] = { n: pick(o, /^(nom_usuel|nom|name)$/i), e: r0(num(pick(o, /^(altitude|alti|alt)$/i))), lat: r1n(num(pick(o, /^(latitude|lat)$/i))), lon: r1n(num(pick(o, /^(longitude|lon)$/i))) };
+  }
+  if (!Object.keys(st).length) throw new Error('station list: no stations read');
+  await writeJSON(f, { at: NOW, st }); return st;
+}
 async function france() {
   log('FR: Météo-France daily climate files');
   const files = await mfFiles();
   if (Object.keys(files).length < 8) throw new Error('Météo-France file list incomplete');
-  const meta = {}, season = { hy: HY, st: {} };
+  const meta = {}, season = { hy: HY, st: {} }, names = {};
   const fails = await pool(Object.entries(files).filter(([, f]) => f.latest), 4, async ([dep, f]) => {
     await eachMfRow(f.latest, (c, ix) => {
       const ms = mfDate(c[ix.AAAAMMJJ]); if (ms == null) return;
-      const hs = mfDepth(c, ix), hn = okNew(num(c[ix.HNEIGEF])); if (hs == null && hn == null) return;
       const id = 'FR:' + c[ix.NUM_POSTE];
+      if (!names[id]) names[id] = { n: mfName(c[ix.NOM_USUEL]), e: r0(num(c[ix.ALTI])), lat: r1n(num(c[ix.LAT])), lon: r1n(num(c[ix.LON])) };
+      const hs = mfDepth(c, ix), hn = okNew(num(c[ix.HNEIGEF])); if (hs == null && hn == null) return;
       const m = meta[id] || (meta[id] = { id, n: mfName(c[ix.NOM_USUEL]), c: 'FR', r: dep, net: 'MF', e: r0(num(c[ix.ALTI])), lat: r1n(num(c[ix.LAT])), lon: r1n(num(c[ix.LON])), hn: null, last: 0, anyHn: false });
       if (hs != null && ms > m.last) m.last = ms; if (hn != null && hyearOf(ms) === HY) m.anyHn = true;
       if (hyearOf(ms) !== HY) return;
@@ -393,6 +413,29 @@ async function france() {
   const st = Object.values(meta).filter(s => s.last >= NOW - 21 * D && s.lat != null && s.lon != null);   /* stations reporting snow depth this month */
   for (const s of st) { if (s.anyHn) s.hn = 'measured'; delete s.anyHn; delete s.last; }
 
+  /* live hourly readings for stations with automatic sensors; they also fill the days the daily files don't have yet */
+  let obs = null; try { obs = await mfLive(); } catch (e) { mfObsStatus = { ok: false, at: NOW, via: process.env.MF_API_KEY ? 'api key' : 'application id', err: String(e.message).slice(0, 300) }; log('FR live obs FAILED:', e.message); }
+  /* live stations that measure snow but aren't in the daily files' snow list: add them */
+  if (obs) {
+    const known = new Set(st.map(s => s.id)), add = Object.keys(obs).filter(id => !known.has(id) && id.slice(3, 5) in FR_DEPTS && Object.values(obs[id]).some(p => p.hs != null));
+    let list = {}; if (add.some(id => !names[id]?.lat)) try { list = await mfStationList(); } catch (e) { log('  MF station list failed:', e.message); }
+    let n = 0;
+    for (const id of add) {
+      const i = names[id]?.lat != null ? names[id] : list[id]; if (!i || i.lat == null || i.lon == null) continue;
+      st.push({ id, n: names[id]?.n || mfName(i.n || id.slice(3)), c: 'FR', r: id.slice(3, 5), net: 'MF', e: i.e ?? names[id]?.e ?? null, lat: i.lat, lon: i.lon, hn: null }); n++;
+    }
+    if (mfObsStatus) mfObsStatus.added = n;
+    log('FR:', n, 'live snow stations added (' + add.length + ' found)');
+  }
+  const h = {};
+  if (obs) for (const s of st) {
+    const o = obs[s.id]; if (!o) continue;
+    const pts = Object.entries(o).map(([t, v]) => ({ t: +t, ...v })); if (!pts.some(p => p.hs != null)) continue;
+    const hr = hourly(pts, ['hs', 'ta', 'vw', 'dw']); if (!hr) continue;
+    h[s.id] = { t0: hr.t0, hs: hr.hs.map(r1), ta: hr.ta.map(r1), vw: hr.vw.map(r1), dw: hr.dw.map(r0) }; s.net = 'MFH';
+    const z = season.st[s.id] || (season.st[s.id] = emptySeason());      /* NEIGETOT06 is the 06:00 UTC depth: use the same hour */
+    for (const p of pts) { if (p.hs == null || new Date(p.t).getUTCHours() !== 6) continue; const d = dayIdx(dateOf(p.t)); if (d >= 0 && d <= TODAY && z.hs[d] == null) z.hs[d] = p.hs; }
+  }
   let arch = await readJSON(path.join(CACHE, 'archive-FR.json'));
   if (!arch || arch.hy !== HY || NOW - arch.built > 7 * D || st.some(s => !(s.id in arch.done))) {
     log('FR: rebuilding medians from the Météo-France archive (' + st.length + ' stations)');
@@ -410,17 +453,6 @@ async function france() {
     for (const id in by) { const n = normalsFrom(by[id]); if (n) arch.normals[id] = n; }
     if (f2) arch.built = NOW - 6 * D;
     await writeJSON(path.join(CACHE, 'archive-FR.json'), arch);
-  }
-  /* live hourly readings for stations with automatic sensors; they also fill the days the daily files don't have yet */
-  let obs = null; try { obs = await mfLive(); } catch (e) { mfObsStatus = { ok: false, at: NOW, via: process.env.MF_API_KEY ? 'api key' : 'application id', err: String(e.message).slice(0, 300) }; log('FR live obs FAILED:', e.message); }
-  const h = {};
-  if (obs) for (const s of st) {
-    const o = obs[s.id]; if (!o) continue;
-    const pts = Object.entries(o).map(([t, v]) => ({ t: +t, ...v })); if (!pts.some(p => p.hs != null)) continue;
-    const hr = hourly(pts, ['hs', 'ta', 'vw', 'dw']); if (!hr) continue;
-    h[s.id] = { t0: hr.t0, hs: hr.hs.map(r1), ta: hr.ta.map(r1), vw: hr.vw.map(r1), dw: hr.dw.map(r0) }; s.net = 'MFH';
-    const z = season.st[s.id] || (season.st[s.id] = emptySeason());      /* NEIGETOT06 is the 06:00 UTC depth: use the same hour */
-    for (const p of pts) { if (p.hs == null || new Date(p.t).getUTCHours() !== 6) continue; const d = dayIdx(dateOf(p.t)); if (d >= 0 && d <= TODAY && z.hs[d] == null) z.hs[d] = p.hs; }
   }
   const d = {}; for (const s of st) if (season.st[s.id]) d[s.id] = lastDays(season.st[s.id], 8);
   return finish('FR', st, h, d, season, arch.normals);

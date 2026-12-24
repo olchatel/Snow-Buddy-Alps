@@ -310,10 +310,11 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
 /* Version: raise the minor number (0.5 → 0.6) for a release with new features, the last number (0.5 → 0.5.1) for fixes only.
    Each release: update APP_VERSION and WHATS_NEW here, add it at the top of whats-new.html, and set VERSION in sw.js to match. */
-const APP_VERSION='0.5.1';
-const WHATS_NEW={date:'December 23, 2026',items:[
-  'The radar player now sits at the top of the map, out of the way of station panels; the legend and Layers move down while it’s showing.',
-  'Live French stations: another try at connecting to Météo-France’s live feed. Until it answers, France stays on the daily files.']};
+const APP_VERSION='0.6';
+const WHATS_NEW={date:'December 24, 2026',items:[
+  'Live French stations: about 100 Météo-France automatic stations show hourly snow depth, temperature and wind, and their history reaches today instead of stopping 1–2 days back.',
+  'More French stations: Météo-France stations that measure snow but weren’t on the map yet are added.',
+  'The radar player sits at the top of the map, out of the way of station panels.']};
 const DEF={tab:'pack',region:'*',days:2,fcDays:3,metric:true,base:'topo',stOn:true,stField:'depth',minE:0,
   avy:false,favs:{},view:null,inview:false,sort:{},legend:true};
 const SKEY='sba1';     /* its own settings key: Snow Buddy and Snow Buddy Alps can share a github.io address */
