@@ -112,7 +112,10 @@ main:not(.noside) #sideBtn svg{transform:rotate(180deg)}
 #credPop b{display:block;margin-bottom:4px}
 #credPop ul{margin:0;padding-left:16px}#credPop li{margin:2px 0}
 .leaflet-control-attribution{display:none}
-#player{left:50%;bottom:30px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 12px}
+#player{left:50%;top:10px;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px 10px;padding:6px 12px;max-width:calc(100% - 20px)}
+/* while the radar player is up it takes the top of the map, and the legend and Layers drop below it */
+#mapwrap:has(#player:not([hidden])) #legend,#mapwrap:has(#player:not([hidden])) #layersBtn{top:calc(var(--ph,46px) + 18px)}
+#mapwrap:has(#player:not([hidden])) #layers{top:calc(var(--ph,46px) + 66px);max-height:calc(100% - var(--ph,46px) - 78px)}
 #player input{width:min(200px,30vw)}
 #rtime{white-space:nowrap}
 /* bubbles */
@@ -203,12 +206,12 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--surf2)}
  #sideBtn{top:auto;bottom:0;left:50%;right:auto;transform:translateX(-50%);width:96px;height:28px;border:1px solid var(--line);border-bottom:0;border-radius:12px 12px 0 0}
  #sideBtn svg{transform:rotate(90deg)}
  main:not(.noside) #sideBtn svg{transform:rotate(-90deg)}
- #card,#player{bottom:36px}
+ #card{bottom:36px}
  #page{height:100%}
  #layers{width:calc(100% - 20px)}
  .tr{margin-left:0}
 }
-@media (max-width:560px){nav button span{display:none}input[type=range]{width:150px}.bigs{grid-template-columns:1fr 1fr}}
+@media (max-width:560px){#player{width:calc(100% - 20px)}#player input{flex:1;min-width:110px}nav button span{display:none}input[type=range]{width:150px}.bigs{grid-template-columns:1fr 1fr}}
 @media (prefers-reduced-motion:reduce){#prog.busy i{animation:none;width:100%!important;opacity:.5}*{transition:none!important}}
 </style>
 </head>
@@ -307,11 +310,10 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
 /* Version: raise the minor number (0.5 → 0.6) for a release with new features, the last number (0.5 → 0.5.1) for fixes only.
    Each release: update APP_VERSION and WHATS_NEW here, add it at the top of whats-new.html, and set VERSION in sw.js to match. */
-const APP_VERSION='0.5';
+const APP_VERSION='0.5.1';
 const WHATS_NEW={date:'December 23, 2026',items:[
-  'What’s new: this note appears once after each update, and the full list of changes is one click away (also in About).',
-  'Live French stations: Météo-France’s automatic stations get hourly snow depth, temperature and wind, and the days the daily files haven’t published yet. This switches on as soon as Météo-France’s live feed answers.',
-  'Ski resorts now use the same mountain-and-lift icon as Snow Buddy.']};
+  'The radar player now sits at the top of the map, out of the way of station panels; the legend and Layers move down while it’s showing.',
+  'Live French stations: another try at connecting to Météo-France’s live feed. Until it answers, France stays on the daily files.']};
 const DEF={tab:'pack',region:'*',days:2,fcDays:3,metric:true,base:'topo',stOn:true,stField:'depth',minE:0,
   avy:false,favs:{},view:null,inview:false,sort:{},legend:true};
 const SKEY='sba1';     /* its own settings key: Snow Buddy and Snow Buddy Alps can share a github.io address */
@@ -1093,6 +1095,7 @@ function setSide(open){sideOpen=open;$('main').classList.toggle('noside',!open);
 $('sideBtn').onclick=()=>setSide(!sideOpen);
 $('legend').open=S.legend&&!(innerWidth<700&&!store.get(SKEY,null));$('legend').ontoggle=()=>{S.legend=$('legend').open;save()};
 const hh=()=>document.documentElement.style.setProperty('--hh',$('hdr').offsetHeight+'px');new ResizeObserver(hh).observe($('hdr'));hh();
+new ResizeObserver(()=>$('mapwrap').style.setProperty('--ph',$('player').offsetHeight+'px')).observe($('player'));
 try{initMap();L.DomEvent.disableClickPropagation($('credits'));L.DomEvent.disableScrollPropagation($('credits'))}catch(e){$('mapwrap').innerHTML='<p class="empty">The map library could not load. Check your internet connection and reload.</p>'}
 setTab(S.tab);
 if(!['pack','new','fc'].includes(S.tab))loadRegion();

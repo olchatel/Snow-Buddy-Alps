@@ -19,6 +19,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import readline from 'node:readline';
 import { Readable } from 'node:stream';
+import { execFile } from 'node:child_process';
 
 const OUT = process.argv[2] || '_site/data', CACHE = process.argv[3] || 'cache';
 const H = 3600e3, D = 864e5, NOW = Date.now();
@@ -306,46 +307,53 @@ function mfName(raw) {
 const MF_TOKEN = 'https://portail-api.meteofrance.fr/token';
 const MF_OBS = 'https://public-api.meteofrance.fr/public/DPPaquetObs/v1/paquet/horaire?format=json&id-departement=';
 let mfObsStatus = null;
-/* reads an answer as JSON; an HTML page (login, firewall or error page) becomes a clear error naming the step */
-async function mfJSON(r, step) {
-  const txt = await r.text().catch(() => '');
-  try { if (!r.ok) throw 0; return txt.trim() ? JSON.parse(txt) : []; } catch (_) {
-    const title = (/<title[^>]*>([^<]*)/i.exec(txt) || [])[1];
-    const e = new Error(step + ': HTTP ' + r.status + ' ' + (r.headers.get('content-type') || '').split(';')[0] + ' ' + (title ? 'page "' + title.trim().slice(0, 80) + '"' : txt.slice(0, 120).replace(/\s+/g, ' ')) + (r.redirected ? ' (redirected to ' + r.url.slice(0, 80) + ')' : ''));
-    e.status = r.status; e.html = /<html|<!doctype/i.test(txt); throw e;
+/* Météo-France's firewall answers some HTTP clients with a "Request Rejected" page, so these requests go through curl,
+   exactly as in Météo-France's own examples. The secret goes to curl on stdin, never on its command line. */
+function mfCurl(url, { method = 'GET', auth, body } = {}) {
+  return new Promise((res, rej) => {
+    const args = ['-sS', '--compressed', '--max-time', '90', '-X', method, url, '-H', '@-', '-H', 'Accept: */*', '-w', '\n__STATUS__ %{http_code} %{content_type}'];
+    if (body) args.push('-d', body);
+    const p = execFile('curl', args, { maxBuffer: 64 << 20 }, (err, out) => {
+      const i = out ? out.lastIndexOf('\n__STATUS__ ') : -1;
+      if (i < 0) return rej(new Error('curl: ' + (err ? err.message : 'no answer').slice(0, 160)));
+      const [code, ctype = ''] = out.slice(i + 12).trim().split(' ');
+      res({ status: +code, ctype, text: out.slice(0, i) });
+    });
+    p.stdin.end(auth + '\n');
+  });
+}
+function mfJSON(r, step) {          /* an HTML page (login, firewall or error page) becomes a clear error naming the step */
+  try { if (r.status < 200 || r.status > 299) throw 0; return r.text.trim() ? JSON.parse(r.text) : []; } catch (_) {
+    const title = (/<title[^>]*>([^<]*)/i.exec(r.text) || [])[1];
+    const e = new Error(step + ': HTTP ' + r.status + ' ' + r.ctype.split(';')[0] + ' ' + (title ? 'page "' + title.trim().slice(0, 80) + '"' : r.text.slice(0, 120).replace(/\s+/g, ' ')));
+    e.status = r.status; throw e;
   }
 }
 async function mfToken(appId) {
-  const req = h => fetch(MF_TOKEN, { method: 'POST', redirect: 'manual', headers: { ...h, Authorization: 'Basic ' + appId, 'Content-Type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: 'grant_type=client_credentials', signal: AbortSignal.timeout(60e3) });
-  let j;
-  try { j = await mfJSON(await req(HEADERS), 'token'); }
-  catch (e) { if (!e.html && e.status !== 0 && !(e.status >= 300 && e.status < 400)) throw e; j = await mfJSON(await req({}), 'token (plain headers)'); }
+  const j = mfJSON(await mfCurl(MF_TOKEN, { method: 'POST', auth: 'Authorization: Basic ' + appId, body: 'grant_type=client_credentials' }), 'token');
   if (!j.access_token) throw new Error('token: no access_token in the answer'); return j.access_token;
 }
-async function mfObsGet(url, auth, dep) {
-  let plain = false;
+async function mfObsGet(url, tok, dep) {
   for (let i = 1; ; i++) {
     try {
-      const r = await fetch(url, { headers: { ...(plain ? {} : HEADERS), ...auth, accept: 'application/json' }, signal: AbortSignal.timeout(90e3) });
+      const r = await mfCurl(url, { auth: 'Authorization: Bearer ' + tok });
       if (r.status === 204) return [];
-      const j = await mfJSON(r, 'obs ' + dep); return Array.isArray(j) ? j : (Object.values(j || {}).find(Array.isArray) || []);
-    } catch (e) { if (e.html) plain = true; if (i >= 3 || e.status === 401 || e.status === 403 || e.status === 404) throw e; await new Promise(r => setTimeout(r, 5000 * i)); }
+      const j = mfJSON(r, 'obs ' + dep); return Array.isArray(j) ? j : (Object.values(j || {}).find(Array.isArray) || []);
+    } catch (e) { if (i >= 3 || e.status === 401 || e.status === 403 || e.status === 404) throw e; await new Promise(r => setTimeout(r, 5000 * i)); }
   }
 }
 const mfId = v => String(v ?? '').replace(/\D/g, '').padStart(8, '0');
 const mfSnow = v => { const x = num(v); return x == null ? null : okDepth(r1(x > 20 ? x : x * 100)); };    /* sss is in metres */
 const mfTemp = v => { const x = num(v); return x == null ? null : r1(x > 150 ? x - 273.15 : x); };        /* t is in kelvin */
 async function mfLive() {
-  /* an API key (MF_API_KEY) goes straight to the data server; the Application ID needs the sign-in server first */
-  const clean = v => String(v || '').trim().replace(/^["']|["']$/g, '').replace(/^(Basic|Bearer)\s+/i, '').trim();
-  const key = clean(process.env.MF_API_KEY), appId = clean(process.env.MF_APPLICATION_ID);
-  if (!key && !appId) { mfObsStatus = { ok: false, at: null, err: 'no MF_API_KEY or MF_APPLICATION_ID secret' }; return null; }
-  const auth = key ? { apikey: key } : { Authorization: 'Bearer ' + await mfToken(appId) };
+  const appId = String(process.env.MF_APPLICATION_ID || '').trim().replace(/^["']|["']$/g, '').replace(/^Basic\s+/i, '').trim();
+  if (!appId) { mfObsStatus = { ok: false, at: null, err: 'MF_APPLICATION_ID secret not set' }; return null; }
+  const tok = await mfToken(appId);
   const f = path.join(CACHE, 'mf-obs.json'), old = await readJSON(f, {}), keep = NOW - 7 * D - 2 * H, got = {};
   let rows = 0, fails = 0, lastErr = '';
   for (const dep of Object.keys(FR_DEPTS)) {          /* one at a time, well inside the free plan's per-minute limit */
     try {
-      for (const x of await mfObsGet(MF_OBS + dep, auth, dep)) {
+      for (const x of await mfObsGet(MF_OBS + dep, tok, dep)) {
         const t = Date.parse(x.validity_time || x.reference_time); if (!isFinite(t)) continue;
         (got['FR:' + mfId(x.geo_id_insee)] ||= {})[t] = { hs: mfSnow(x.sss), ta: mfTemp(x.t), vw: num(x.ff), dw: num(x.dd) }; rows++;
       }
@@ -358,7 +366,7 @@ async function mfLive() {
     if (Object.keys(o).length) all[id] = o;
   }
   await writeJSON(f, all);
-  mfObsStatus = { ok: !fails, at: NOW, via: key ? 'api key' : 'application id', n: Object.keys(got).length, rows, ...(fails ? { err: fails + ' département(s) failed: ' + lastErr.slice(0, 120) } : {}) };
+  mfObsStatus = { ok: !fails, at: NOW, n: Object.keys(got).length, rows, ...(fails ? { err: fails + ' département(s) failed: ' + lastErr.slice(0, 120) } : {}) };
   log('FR: live hourly readings from', Object.keys(got).length, 'stations,', rows, 'rows');
   return all;
 }

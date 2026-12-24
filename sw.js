@@ -1,7 +1,7 @@
 // Snow Buddy Alps service worker: makes the app installable and lets it open without a connection.
 // The app's own files are fetched fresh from the network first (so updates show up right away)
 // and the cached copy is used only when offline. Station data (data/) and weather are never cached here.
-const VERSION = '0.5.0';
+const VERSION = '0.5.1';
 const CACHE = 'snow-buddy-alps-' + VERSION;
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
