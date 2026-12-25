@@ -121,6 +121,12 @@ main:not(.noside) #sideBtn svg{transform:rotate(180deg)}
 /* bubbles */
 .bub{position:absolute;transform:translate(-50%,-50%);border-radius:50%;display:flex;align-items:center;justify-content:center;font:700 11.5px/1 "Roboto Condensed",Roboto,sans-serif;border:1px solid rgba(0,0,0,.35);box-shadow:0 1px 2px rgba(0,0,0,.35);cursor:pointer;white-space:nowrap}
 .bub.old{opacity:.45}
+.bub.stale{color:#b8b8b8!important;text-shadow:0 0 2px rgba(0,0,0,.75),0 0 1px rgba(0,0,0,.9)}
+.stale-l{display:inline-flex;align-items:center;justify-content:center;width:22px;height:16px;border-radius:8px;background:#90A4AE;color:#d0d0d0;text-shadow:0 0 2px rgba(0,0,0,.75);font:700 10px/1 Roboto,sans-serif;margin:0 4px 0 2px}
+.locbtn{width:34px;height:34px;display:flex;align-items:center;justify-content:center;background:var(--surf);color:var(--ink);border:0;cursor:pointer}
+.locbtn.busy svg{animation:locspin 1s linear infinite}@keyframes locspin{to{transform:rotate(360deg)}}
+.locdot{width:16px;height:16px;border-radius:50%;background:#1E88E5;border:3px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.3),0 1px 4px rgba(0,0,0,.4);transform:translate(-50%,-50%)}
+#locmsg{right:56px;bottom:30px;max-width:min(320px,calc(100% - 80px));padding:10px 12px;font-size:13px}
 .rsrt{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:7px;border:2px solid #fff;background:#37474F;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.45);cursor:pointer}
 .rsrt svg{width:15px;height:15px}
 .rsrt-l{display:inline-flex;vertical-align:middle;width:18px;height:18px;border-radius:5px;background:#37474F;align-items:center;justify-content:center;box-shadow:0 0 0 1px #999;margin:0 3px}.rsrt-l svg{width:12px;height:12px}
@@ -310,11 +316,10 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
 /* Version: raise the minor number (0.5 → 0.6) for a release with new features, the last number (0.5 → 0.5.1) for fixes only.
    Each release: update APP_VERSION and WHATS_NEW here, add it at the top of whats-new.html, and set VERSION in sw.js to match. */
-const APP_VERSION='0.6';
-const WHATS_NEW={date:'December 24, 2026',items:[
-  'Live French stations: about 100 Météo-France automatic stations show hourly snow depth, temperature and wind, and their history reaches today instead of stopping 1–2 days back.',
-  'More French stations: Météo-France stations that measure snow but weren’t on the map yet are added.',
-  'The radar player sits at the top of the map, out of the way of station panels.']};
+const APP_VERSION='0.7';
+const WHATS_NEW={date:'December 25, 2026',items:[
+  'Show my location: a new button by the zoom controls centres the map on you. Your location stays on your device.',
+  'Old readings stand out: when a station’s latest reading is more than 12 hours old, its value shows in grey text.']};
 const DEF={tab:'pack',region:'*',days:2,fcDays:3,metric:true,base:'topo',stOn:true,stField:'depth',minE:0,
   avy:false,favs:{},view:null,inview:false,sort:{},legend:true};
 const SKEY='sba1';     /* its own settings key: Snow Buddy and Snow Buddy Alps can share a github.io address */
@@ -441,7 +446,7 @@ function snap(s,days){
   if(acc==null&&sr.d.length)acc=accumulation(sr.d,since,sr.daily);
   const depth=lastOf(sr.d)?.[1]??null,m=med[s.id];
   return{acc,src,depth,swe:null,temp:lastOf(sr.t)?.[1]??null,wind:recent(sr.ws),wdir:recent(sr.wd),last,est:false,daily:sr.daily,
-    pct:m&&m.med!=null&&m.med>=5*CM&&depth!=null?Math.round(depth/m.med*100):null,med:m?.med??null,old:Date.now()+s.tz*H-last>3*D};
+    pct:m&&m.med!=null&&m.med>=5*CM&&depth!=null?Math.round(depth/m.med*100):null,med:m?.med??null,old:Date.now()+s.tz*H-last>3*D,stale:Date.now()+s.tz*H-last>12*H};
 }
 
 async function loadRegion(force){
@@ -542,8 +547,34 @@ const BASES={
   terrain:{label:'Gray terrain',make:()=>[L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}',{maxZoom:16}),L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',{maxZoom:16})],cr:'Tiles © Esri'},
   sat:{label:'Satellite',make:()=>[L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:18})],cr:'Imagery © Esri'},
 };
+/* "Show my location": one fix on demand, never stored or sent anywhere */
+let locG=null;
+function locMsg(t){let m=$('locmsg');if(!m){m=document.createElement('div');m.id='locmsg';m.className='fl card';$('mapwrap').appendChild(m)}
+  m.textContent=t;m.hidden=false;clearTimeout(locMsg.t);locMsg.t=setTimeout(()=>{m.hidden=true},6000)}
+function addLocate(){
+  const C=L.Control.extend({options:{position:'bottomright'},onAdd(){
+    const d=L.DomUtil.create('div','leaflet-bar');
+    d.innerHTML='<button class="locbtn" type="button" title="Show my location" aria-label="Show my location"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>';
+    L.DomEvent.disableClickPropagation(d);
+    const b=d.firstChild;b.onclick=()=>{
+      if(!navigator.geolocation)return locMsg('This browser can’t share your location.');
+      if(!window.isSecureContext)return locMsg('Location only works on the published site (https), not on a copy opened from a folder.');
+      b.classList.add('busy');
+      navigator.geolocation.getCurrentPosition(p=>{b.classList.remove('busy');
+        const ll=[p.coords.latitude,p.coords.longitude],acc=Math.min(p.coords.accuracy||0,5000);
+        if(locG)locG.remove();
+        locG=L.layerGroup([L.circle(ll,{radius:acc,color:'#1E88E5',weight:1,fillOpacity:.12,interactive:false}),
+          L.marker(ll,{icon:L.divIcon({className:'',html:'<div class="locdot"></div>',iconSize:[0,0]}),keyboard:false,zIndexOffset:2000}).bindTooltip('You are here'+(acc?` (±${acc<1000?Math.round(acc)+' m':(acc/1000).toFixed(1)+' km'})`:''),{direction:'top',offset:[0,-10]})]).addTo(map);
+        map.setView(ll,Math.max(map.getZoom(),11));
+      },e=>{b.classList.remove('busy');
+        locMsg(e.code===1?'Location is blocked for this site. Allow it in your browser’s site settings, then try again.':e.code===3?'Finding your location took too long. Try again.':'Your location isn’t available right now.')},
+      {enableHighAccuracy:true,timeout:15000,maximumAge:60000});
+    };
+    return d}});
+  new C().addTo(map);
+}
 function initMap(){
-  map=L.map('map',{zoomSnap:.5,worldCopyJump:true,attributionControl:false,zoomControl:false});L.control.zoom({position:'bottomright'}).addTo(map);
+  map=L.map('map',{zoomSnap:.5,worldCopyJump:true,attributionControl:false,zoomControl:false});L.control.zoom({position:'bottomright'}).addTo(map);addLocate();
   map.createPane('rast');map.getPane('rast').style.zIndex=390;
   map.createPane('avy');map.getPane('avy').style.zIndex=380;
   rasterG=L.layerGroup().addTo(map);avyG=L.layerGroup().addTo(map);camG=L.layerGroup().addTo(map);markerG=L.layerGroup().addTo(map);
@@ -615,8 +646,8 @@ function renderMarkers(){
   for(const[s,b]of items){
     let r;const tw=b.t.length*6.6;
     if(small)r=3.5;else if(md==='new'||md==='fc'){const v=Math.min(Math.max(b.v,0),18);r=labelled?Math.max(11+v*.3,tw/2+4):5+v*.45}else r=labelled?Math.max(11,tw/2+4):5;
-    const sn=SN.get(s.id),old=md!=='fc'&&sn&&sn.old;
-    const html=`<div class="bub${old?' old':''}" style="width:${2*r}px;height:${2*r}px;background:${b.c};color:${textOn(b.c)}">${labelled?esc(b.t):''}</div>`;
+    const sn=SN.get(s.id),old=md!=='fc'&&sn&&sn.old,stale=md!=='fc'&&sn&&sn.stale;   /* latest reading over 12 h old: grey text */
+    const html=`<div class="bub${old?' old':''}${stale&&labelled?' stale':''}" style="width:${2*r}px;height:${2*r}px;background:${b.c};color:${textOn(b.c)}">${labelled?esc(b.t):''}</div>`;
     const m=L.marker([s.lat,s.lon],{icon:L.divIcon({className:'',html,iconSize:[0,0]}),keyboard:false});
     m.bindTooltip(()=>tipHtml(s),{direction:'top',offset:[0,-r]});
     m.on('click',()=>openDetail(s.id));
@@ -754,6 +785,7 @@ async function renderLegend(){
       f==='wind'?rangeRows([10,25,40,60],k=>k*KMH,wnd,uW(),windColor):
       [['< 50%',40],['50–70%',60],['70–90%',80],['90–110%',100],['110–130%',120],['130–150%',140],['150%+',160]].map(([l,v])=>[l,pctColor(v)]));
     if(f==='pct')h+='<div class="note">Today’s depth against the median for this date (stations with 10+ seasons of records).</div>'}
+  if((S.tab==='pack'&&S.stOn)||(S.tab==='new'&&S.newSt!==false))h+=`<div class="lr"><span class="stale-l">12</span>Grey text: latest reading over 12 hours old</div>`;
   L_.innerHTML=h;
 }
 function updateCredits(){
@@ -903,7 +935,7 @@ const ABOUT=`<div class="pg about"><h2>Snow Buddy Alps</h2><p class="sub">Web ve
 <li>Avalanche danger: the European Avalanche Warning Services (EAWS) member services, via avalanche.report; region outlines © EAWS (regions.avalanches.org).</li>
 <li>Maps: Leaflet; OpenTopoMap (CC-BY-SA); © swisstopo; Esri; © OpenStreetMap contributors.</li></ul>
 <h3>How “new snow” is worked out</h3><p>Where a station reports daily new snow, Snow Buddy adds up those values: measured by SLF observers or GeoSphere staff, or modelled by SLF’s SNOWPACK model at the IMIS stations. For “since midnight”, and at stations without daily values, it uses the depth sensor: a 7-hour running median, then every rise of 2.5 cm (1") or more, letting the baseline follow settling and melt. That is an estimate, not a snow-board measurement. Each station shows which method it used.</p>
-<h3>How fresh is it?</h3><p>Station data is collected every 2 hours; French stations are daily and 1–2 days behind. Forecasts and avalanche ratings load live when you open them.</p>
+<h3>How fresh is it?</h3><p>Station data is collected every 2 hours. Most French automatic stations are hourly; the other French stations are daily and 1–2 days behind. A station whose latest reading is more than 12 hours old shows its value in grey text. Forecasts and avalanche ratings load live when you open them.</p>
 <p class="warnp">Do your own research and risk assessment. Read the full avalanche bulletin for your area before entering the backcountry.</p></div>`;
 
 /* ================================================================ station drawer */
