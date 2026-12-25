@@ -120,7 +120,7 @@ main:not(.noside) #sideBtn svg{transform:rotate(180deg)}
 #rtime{white-space:nowrap}
 /* bubbles */
 .bub{position:absolute;transform:translate(-50%,-50%);border-radius:50%;display:flex;align-items:center;justify-content:center;font:700 11.5px/1 "Roboto Condensed",Roboto,sans-serif;border:1px solid rgba(0,0,0,.35);box-shadow:0 1px 2px rgba(0,0,0,.35);cursor:pointer;white-space:nowrap}
-.bub.old{opacity:.45}
+.bub.old{opacity:.65}
 .bub.stale{color:#b8b8b8!important;text-shadow:0 0 2px rgba(0,0,0,.75),0 0 1px rgba(0,0,0,.9)}
 .stale-l{display:inline-flex;align-items:center;justify-content:center;width:22px;height:16px;border-radius:8px;background:#90A4AE;color:#d0d0d0;text-shadow:0 0 2px rgba(0,0,0,.75);font:700 10px/1 Roboto,sans-serif;margin:0 4px 0 2px}
 .locbtn{width:34px;height:34px;display:flex;align-items:center;justify-content:center;background:var(--surf);color:var(--ink);border:0;cursor:pointer}
@@ -446,7 +446,7 @@ function snap(s,days){
   if(acc==null&&sr.d.length)acc=accumulation(sr.d,since,sr.daily);
   const depth=lastOf(sr.d)?.[1]??null,m=med[s.id];
   return{acc,src,depth,swe:null,temp:lastOf(sr.t)?.[1]??null,wind:recent(sr.ws),wdir:recent(sr.wd),last,est:false,daily:sr.daily,
-    pct:m&&m.med!=null&&m.med>=5*CM&&depth!=null?Math.round(depth/m.med*100):null,med:m?.med??null,old:Date.now()+s.tz*H-last>3*D,stale:Date.now()+s.tz*H-last>12*H};
+    pct:m&&m.med!=null&&m.med>=5*CM&&depth!=null?Math.round(depth/m.med*100):null,med:m?.med??null,old:Date.now()+s.tz*H-last>3*D,stale:Date.now()+s.tz*H-last>12*H};   /* daily values are already timed at the 07:00 morning reading */
 }
 
 async function loadRegion(force){
@@ -785,7 +785,7 @@ async function renderLegend(){
       f==='wind'?rangeRows([10,25,40,60],k=>k*KMH,wnd,uW(),windColor):
       [['< 50%',40],['50–70%',60],['70–90%',80],['90–110%',100],['110–130%',120],['130–150%',140],['150%+',160]].map(([l,v])=>[l,pctColor(v)]));
     if(f==='pct')h+='<div class="note">Today’s depth against the median for this date (stations with 10+ seasons of records).</div>'}
-  if((S.tab==='pack'&&S.stOn)||(S.tab==='new'&&S.newSt!==false))h+=`<div class="lr"><span class="stale-l">12</span>Grey text: latest reading over 12 hours old</div>`;
+  if((S.tab==='pack'&&S.stOn)||(S.tab==='new'&&S.newSt!==false))h+=`<div class="lr"><span class="stale-l">12</span>Grey text: latest reading over 12 hours old</div><div class="lr"><span class="stale-l" style="opacity:.65">3d</span>Faded: over 3 days old</div>`;
   L_.innerHTML=h;
 }
 function updateCredits(){
@@ -935,7 +935,7 @@ const ABOUT=`<div class="pg about"><h2>Snow Buddy Alps</h2><p class="sub">Web ve
 <li>Avalanche danger: the European Avalanche Warning Services (EAWS) member services, via avalanche.report; region outlines © EAWS (regions.avalanches.org).</li>
 <li>Maps: Leaflet; OpenTopoMap (CC-BY-SA); © swisstopo; Esri; © OpenStreetMap contributors.</li></ul>
 <h3>How “new snow” is worked out</h3><p>Where a station reports daily new snow, Snow Buddy adds up those values: measured by SLF observers or GeoSphere staff, or modelled by SLF’s SNOWPACK model at the IMIS stations. For “since midnight”, and at stations without daily values, it uses the depth sensor: a 7-hour running median, then every rise of 2.5 cm (1") or more, letting the baseline follow settling and melt. That is an estimate, not a snow-board measurement. Each station shows which method it used.</p>
-<h3>How fresh is it?</h3><p>Station data is collected every 2 hours. Most French automatic stations are hourly; the other French stations are daily and 1–2 days behind. A station whose latest reading is more than 12 hours old shows its value in grey text. Forecasts and avalanche ratings load live when you open them.</p>
+<h3>How fresh is it?</h3><p>Station data is collected every 2 hours. Most French automatic stations are hourly; the other French stations are daily and 1–2 days behind. A station whose latest reading is more than 12 hours old shows its value in grey text, and one more than 3 days old is also drawn faded; daily values count from the usual 07:00 morning reading. Forecasts and avalanche ratings load live when you open them.</p>
 <p class="warnp">Do your own research and risk assessment. Read the full avalanche bulletin for your area before entering the backcountry.</p></div>`;
 
 /* ================================================================ station drawer */
